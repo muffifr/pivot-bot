@@ -25,7 +25,7 @@ function drawCreate() {
   const t = T[cur];
   const sel = h('select', {}, T.map((x, i) => h('option', { value: i, selected: i === cur }, x.name)));
   sel.onchange = () => { cur = +sel.value; draw(); };
-  const fl = h('input', { type: 'text', placeholder: 'e.g. Mango', value: flavour });
+  const fl = h('input', { type: 'text', placeholder: 'e.g. Mango', value: flavour, list: 'recent-flavour', autocomplete: 'off' });
   const prev = h('div', { class: 'list' });
   const drawPrev = () => prev.replaceChildren(...names(t).map(x => h('div', { class: 'item' }, h('div', { class: 'grow' }, x.name), h('span', { class: 'chip' }, x.unit))));
   fl.oninput = () => { flavour = fl.value; drawPrev(); gate(); };

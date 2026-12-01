@@ -351,8 +351,17 @@ def make_bom(msg):
     args.yes = auto
     E.STOP.clear()
     send(type="job", state="running", mode="bom", auto=auto)
+    note = ""
+    if msg.get("items"):                             # new flavour in one go: make the items first
+        from . import items as I
+        r1 = I.create_items(E.live_page(STATE["ctx"]), args, msg["items"], auto, io=JsonIO())
+        if not r1.stopped.startswith("finished"):
+            send(type="job", state="finished", mode="bom", run_dir=str(r1.dir), docno="", warnings=r1.warnings,
+                 results=r1.results, stopped=f"items step: {r1.stopped} (the BOM was not started)")
+            return
+        note = " (items: " + r1.stopped[len("finished: "):] + ")"
     run = B.make_bom(E.live_page(STATE["ctx"]), args, msg.get("req") or {}, auto, io=JsonIO())
-    send(type="job", state="finished", mode="bom", run_dir=str(run.dir), stopped=run.stopped, docno="",
+    send(type="job", state="finished", mode="bom", run_dir=str(run.dir), stopped=run.stopped + note, docno="",
          warnings=run.warnings, results=run.results)
 
 

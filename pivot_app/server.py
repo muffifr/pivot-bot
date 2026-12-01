@@ -418,6 +418,37 @@ def api_close_browser(q, body):
     return {"ok": True}
 
 
+# ----------------------------------------------------------------------------- recent values (suggestions)
+
+RECENT_KINDS = ("flavour", "base_bom", "bom_code", "item", "wo_bom")
+
+
+def load_recent() -> dict:
+    try:
+        r = json.loads((DATA / "recent.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        r = {}
+    return {k: [v for v in r.get(k, []) if isinstance(v, str)] for k in RECENT_KINDS}
+
+
+def remember(**values):
+    """Newest first, no duplicates (any capitals), 25 per kind. Kept in pivot_data/recent.json (survives updates)."""
+    r = load_recent()
+    for k, v in values.items():
+        v = re.sub(r"\s+", " ", str(v or "")).strip()
+        if k in r and v:
+            r[k] = [v] + [x for x in r[k] if x.lower() != v.lower()][:24]
+    try:
+        (DATA / "recent.json").write_text(json.dumps(r, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
+@route("GET", "/api/recent")
+def api_recent(q, body):
+    return load_recent()
+
+
 @route("POST", "/api/run")
 def api_run(q, body):
     if CORE.state["job"] == "running":
@@ -427,6 +458,7 @@ def api_run(q, body):
         E.build_plan(data)
     except (E.DataError, KeyError) as e:
         return {"ok": False, "error": str(e)}
+    remember(item=data.get("production_item"), wo_bom=data.get("bom"))
     CORE.send({"cmd": "run", "mode": body.get("mode", "new"), "auto": bool(body.get("auto")), "data": data,
                "settings": load_settings(), "config": {"processes": [{k: p[k] for k in ("name", "optional", "machine")} for p in E.PROCESSES],
                                                        "rules": {k: dict(v) for k, v in E.RULES_CFG.items()}}})
@@ -468,6 +500,7 @@ def api_items_run(q, body):
         its = I.plan_items(body.get("template") or {}, body.get("flavour", ""))
     except I.TemplateError as e:
         return {"ok": False, "error": str(e)}
+    remember(flavour=I.nice_flavour(body.get("flavour", "")))
     CORE.send({"cmd": "create_items", "items": its, "auto": bool(body.get("auto")), "settings": load_settings()})
     return {"ok": True, "items": its}
 
@@ -482,7 +515,16 @@ def api_boms_run(q, body):
     missing = [n for k, n in (("base", "base BOM"), ("flavour", "new flavour"), ("code", "new BOM code")) if not req[k]]
     if missing:
         return {"ok": False, "error": "Fill in: " + ", ".join(missing)}
-    CORE.send({"cmd": "make_bom", "req": req, "auto": bool(body.get("auto")), "settings": load_settings()})
+    items = None
+    if body.get("make_items"):                       # new flavour in one go: the items first, then the BOM
+        from . import items as I
+        try:
+            items = I.plan_items(body.get("template") or {}, req["flavour"])
+        except I.TemplateError as e:
+            return {"ok": False, "error": str(e)}
+    from . import items as I
+    remember(flavour=I.nice_flavour(req["flavour"]), base_bom=req["base"], bom_code=req["code"])
+    CORE.send({"cmd": "make_bom", "req": req, "items": items, "auto": bool(body.get("auto")), "settings": load_settings()})
     return {"ok": True}
 
 

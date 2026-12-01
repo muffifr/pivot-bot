@@ -99,6 +99,15 @@ const App = {
       document.body.append(bg);
     });
   },
+  recent: {},
+  async loadRecent() {
+    try { this.recent = await this.api('/api/recent'); } catch (e) { return; }
+    for (const [k, vals] of Object.entries(this.recent)) {
+      let dl = document.getElementById('recent-' + k);
+      if (!dl) { dl = h('datalist', { id: 'recent-' + k }); document.body.append(dl); }
+      dl.replaceChildren(...vals.map(v => h('option', { value: v })));
+    }
+  },
   markUpdate(on) { this.updateDot = on; const d = document.querySelector('#setup-dot'); if (d) d.classList.toggle('on', on); const b = this.tabs.updates && this.tabs.updates.btn; if (b) b.classList.toggle('has-dot', on); },
   mode() { return $('input[name=mode]:checked').value; },
   addTab({ id, title, render, onShow, icon, after }) {
@@ -161,6 +170,8 @@ App.on('alert', ev => {
   if (!Sound.on || (ev.at && Date.now() / 1000 - ev.at > 15)) return;   // old events replayed on reconnect: stay quiet
   Sound.play();
 });
+App.loadRecent();
+App.on('job', ev => { if (ev.state === 'running') setTimeout(() => App.loadRecent(), 300); });
 App.on('clipboard', ev => {
   if (ev.ok) App.toast(`Debug files copied (${ev.files.length}): paste them into the chat with Ctrl+V`, 7000);
   else App.toast('Could not copy the debug files: ' + ev.error + (ev.folder ? ' (they are in ' + ev.folder + ')' : ''), 8000);
@@ -307,8 +318,8 @@ function renderNew(view) {
   };
   const left = h('div', {},
     h('div', { class: 'card' }, h('h3', {}, 'Work order'),
-      field('Production item', 'item', { placeholder: 'e.g. SFG037 (code or full name)' }),
-      field('BOM', 'bom', { placeholder: 'blank = choose from Pivot\'s BOM list' }, 'Blank: if Pivot offers several BOMs the bot shows a numbered list to choose from (in Auto mode too).'),
+      field('Production item', 'item', { placeholder: 'e.g. SFG037 (code or full name)', list: 'recent-item', autocomplete: 'off' }),
+      field('BOM', 'bom', { placeholder: 'blank = choose from Pivot\'s BOM list', list: 'recent-wo_bom', autocomplete: 'off' }, 'Blank: if Pivot offers several BOMs the bot shows a numbered list to choose from (in Auto mode too).'),
       h('div', { class: 'two' },
         h('label', { class: 'field' }, h('span', {}, 'Document date'), h('div', { style: 'display:flex;gap:6px' }, dateIn, h('button', { class: 'btn small', onclick: () => { UI.date = new Date().toISOString().slice(0, 10); dateIn.value = UI.date; save(); } }, 'Today'))),
         field('Planned quantity', 'qty', { type: 'number', placeholder: 'blank = scaled by drums' }, 'Blank: the BOM quantity is scaled by drums entered / drums the BOM is for.'))),
