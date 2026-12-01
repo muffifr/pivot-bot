@@ -231,6 +231,25 @@ def confirm_delete(page):
         E.until(lambda: not dlg.is_visible(), 5)
 
 
+def cost_popup(page, run, pattern, wait=8.0) -> bool:
+    """If the 'Update costs?' popup is open (or opens within `wait` s), press its Update cost button."""
+    dlg = E.dialog(page)
+    try:
+        dlg.wait_for(state="visible", timeout=int(wait * 1000))
+    except Exception:
+        return False
+    b = dlg.get_by_role("button", name=pattern)
+    if not b.count():
+        return False
+    b.first.click()
+    E.until(lambda: not dlg.is_visible(), 10)
+    E.nap(1.0)
+    m = E.toast(page)
+    if m:
+        run.log(f"message after Update cost: {m}")
+    return True
+
+
 def ask_qty(run, text, old):
     while True:
         a = run.io.ask("text", text, [("keep", f"Keep {old}")] if old not in ("", None) else [], allow_text=True,
@@ -461,17 +480,22 @@ def make_bom(page, args, req, auto, io=None):
             run.manual(page, "bom_save", f"Saving did not work (Pivot says: '{msg}'). Fix it and save it yourself, then continue.")
         run.ok("saved", f"BOM {new_code}")
 
-        # ---- update cost
-        upd = lambda: _visible_first(page.get_by_role("button", name=re.compile(r"update\s*cost", re.I)))
-        if E.until(upd, 20):
-            upd().click()
-            confirm_dialog = getattr(E, "confirm_dialog")
-            confirm_dialog(page, run, "update_cost", wait=3)
-            E.nap(1.5)
-            m2 = E.toast(page)
-            run.ok("update cost", f"({m2})" if m2 else "")
+        # ---- update cost: Pivot pops "Update costs?" after Save -> Update cost there; then the button next to
+        # Save once more (it does not always work the first time), confirming its popup again
+        UPD = re.compile(r"^\s*update\s*costs?\s*$", re.I)
+        if cost_popup(page, run, UPD, wait=8):
+            run.ok("update cost", "(popup after Save)")
+        top = lambda: _visible_first(page.locator("button").filter(has_text=re.compile(r"update\s*cost", re.I)))
+        if E.until(lambda: not E.dialog(page).is_visible() and top(), 20):
+            top().click()
+            if cost_popup(page, run, UPD, wait=5):
+                run.ok("update cost", "(again, button next to Save)")
+            else:
+                E.nap(1.5)
+                run.ok("update cost", "(again, button next to Save, no popup)")
         else:
-            run.manual(page, "update_cost", "I could not find an 'Update cost' button after saving. Click it yourself, then continue.")
+            run.manual(page, "update_cost", "I could not find the 'Update cost' button next to Save. Click it yourself "
+                       "(and Update cost in its popup), then continue.")
         run.results.append({"code": new_code, "name": new_name, "swapped": changed})
         run.stopped = f"finished: BOM {new_code} saved"
     except E.Quit as e:
