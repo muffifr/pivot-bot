@@ -51,16 +51,58 @@ def direct_url(u: str) -> str:
     return u
 
 
+def _ssl_context():
+    """Certificates to trust: Windows/macOS own store (truststore, follows antivirus and company proxies like the
+    browser does), else Python's defaults plus certifi's list. Verification is never switched off."""
+    import ssl
+    try:
+        import truststore
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    except Exception:
+        pass
+    ctx = ssl.create_default_context()
+    try:
+        import certifi
+        ctx.load_verify_locations(certifi.where())
+    except Exception:
+        pass
+    return ctx
+
+
+def _fetch_curl(url: str, limit: int) -> bytes:
+    """Fallback: Windows 10/11 ship curl.exe, which checks certificates with Windows itself (same as the browser)."""
+    curl = shutil.which("curl.exe" if os.name == "nt" else "curl")
+    if not curl:
+        raise UpdateError("no curl")
+    fd, tmp = tempfile.mkstemp(prefix="pivot_dl_")
+    os.close(fd)
+    try:
+        r = subprocess.run([curl, "-sS", "-L", "--fail", "--max-time", "120", "--max-filesize", str(limit),
+                            "-A", "PivotBot-Updater", "-o", tmp, url], capture_output=True, text=True,
+                           **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}))
+        if r.returncode != 0:
+            raise UpdateError((r.stderr or "").strip() or f"curl exit code {r.returncode}")
+        return Path(tmp).read_bytes()
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
 def fetch(url: str, limit=MAX_BYTES) -> bytes:
     url = direct_url(url)
     if not (url.startswith("https://") or url.startswith("http://127.0.0.1") or url.startswith("http://localhost")):
         raise UpdateError("The update link must start with https://")
     req = urllib.request.Request(url, headers={"User-Agent": "PivotBot-Updater"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.urlopen(req, timeout=30, context=_ssl_context()) as r:
             data = r.read(limit + 1)
     except Exception as e:
-        raise UpdateError(f"Could not download the update: {e}")
+        try:
+            data = _fetch_curl(url, limit)          # e.g. CERTIFICATE_VERIFY_FAILED behind antivirus / company network
+        except UpdateError as e2:
+            raise UpdateError(f"Could not download the update: {e}" + ("" if str(e2) == "no curl" else f" (also tried curl: {e2})"))
     if len(data) > limit:
         raise UpdateError("The update file is too large.")
     return data
