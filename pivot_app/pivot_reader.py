@@ -1,0 +1,183 @@
+"""Reads work orders out of the Pivot web app (the Work Orders list and each work order's steps).
+
+It works in its OWN browser tab so it never disturbs the page you are using. Nothing is changed in Pivot:
+it only reads. If the page does not look like expected, a debug snapshot is saved and a clear error is raised.
+"""
+from __future__ import annotations
+
+import re
+
+from . import calstore
+from . import engine as E
+
+TABLES_JS = """() => [...document.querySelectorAll('table')].filter(t => t.offsetParent !== null).map(t => ({
+  headers: [...t.querySelectorAll('thead th')].map(h => h.innerText.trim()),
+  rows: [...t.querySelectorAll('tbody tr')].map(r => [...r.querySelectorAll('td')].map(c => c.innerText.trim().replace(/\\s+/g, ' ')))
+}))"""
+
+COLS = {
+    "doc": re.compile(r"document\s*(no|number|#)|^(wo|work order)\s*(no|number|#)?$|^number$|^doc", re.I),
+    "date": re.compile(r"document\s*date|^date$|order\s*date|^start", re.I),
+    "item": re.compile(r"production\s*item|^item\b|product", re.I),
+    "status": re.compile(r"^status$", re.I),
+    "qty": re.compile(r"planned\s*qty|^qty|quantity", re.I),
+    "bom": re.compile(r"^bom", re.I),
+}
+STATE_WORDS = ["completed", "skipped", "on hold", "in setup", "in progress", "running", "pending"]
+
+
+class ReaderError(Exception):
+    pass
+
+
+LOAD_DELAY = 5.0          # seconds to wait for Pivot pages to load; set from Settings by the worker
+
+
+def set_delay(seconds):
+    global LOAD_DELAY
+    try:
+        LOAD_DELAY = max(0.0, float(seconds))
+    except (TypeError, ValueError):
+        LOAD_DELAY = 5.0
+
+
+def settle(page, extra=1.0):
+    """Give a freshly loaded / changed page time to finish loading (network quiet, then the fixed delay)."""
+    try:
+        page.wait_for_load_state("networkidle", timeout=int(max(LOAD_DELAY, 1) * 1000) + 5000)
+    except Exception:
+        pass
+    E.nap(LOAD_DELAY * extra)
+
+
+def map_columns(headers):
+    m = {}
+    for i, h in enumerate(headers):
+        for k, rx in COLS.items():
+            if k not in m and rx.search(h or ""):
+                m[k] = i
+    return m
+
+
+def find_list_table(page):
+    best = None
+    for t in page.evaluate(TABLES_JS):
+        cols = map_columns(t["headers"])
+        if "doc" in cols and "date" in cols and (best is None or len(t["rows"]) >= len(best[0]["rows"])):
+            best = (t, cols)
+    return best
+
+
+def open_work_orders(page, wo_url, log):
+    """Open the Work Orders page directly by its address (no clicking through the sidebar)."""
+    page.goto(wo_url)
+    settle(page)
+    if not E.until(lambda: find_list_table(page), 12):
+        page.reload()                      # e.g. we were already on this address, deeper inside a work order
+        settle(page)
+    if not E.until(lambda: find_list_table(page), 40):
+        raise ReaderError(f"The page {wo_url} did not show a Work Orders table. If Pivot asked you to log in, log in "
+                          f"in the Pivot browser first. Otherwise check the address in Settings.")
+    log("Work Orders list is open")
+
+
+def next_button(page):
+    for name in (re.compile(r"next page|go to next|next", re.I),):
+        b = page.get_by_role("button", name=name)
+        for i in range(b.count()):
+            if b.nth(i).is_visible():
+                return b.nth(i)
+    return None
+
+
+def read_list(page, log, max_pages=300):
+    rows, seen_sig, cols = [], set(), None
+    for pageno in range(1, max_pages + 1):
+        E.check_stop()
+        found = find_list_table(page)
+        if not found:
+            raise ReaderError("The Work Orders table disappeared while reading.")
+        t, cols = found
+        sig = tuple(tuple(r) for r in t["rows"][:3])
+        if sig in seen_sig:
+            break
+        seen_sig.add(sig)
+        for r in t["rows"]:
+            if len(r) > max(cols.values()):
+                rows.append({k: r[i] for k, i in cols.items()})
+        log(f"read page {pageno}: {len(t['rows'])} rows (total {len(rows)})")
+        nb = next_button(page)
+        if nb is None or not nb.is_enabled() or nb.get_attribute("disabled") is not None:
+            break
+        nb.click()
+        E.nap(max(0.7, LOAD_DELAY * 0.4))
+    return rows, cols
+
+
+def to_records(raw_rows):
+    """Raw table rows -> clean records (ISO dates, void ones dropped)."""
+    order = calstore.infer_order([r.get("date", "") for r in raw_rows])
+    out, undated = [], 0
+    for r in raw_rows:
+        iso = calstore.norm_date(r.get("date", ""), order)
+        if not iso:
+            undated += 1
+        out.append({"doc": r.get("doc", "").strip(), "date": iso, "item": r.get("item", ""), "status": r.get("status", ""),
+                    "qty": r.get("qty", ""), "bom": r.get("bom", "")})
+    return out, undated, order
+
+
+def parse_op(text):
+    t = re.sub(r"\s+", " ", text or "").strip()
+    m = re.search(r"(OP-\d+)\s*[—–-]\s*(.+)$", t)
+    if not m:
+        return None
+    rest = m.group(2)
+    state = "pending"
+    for w in STATE_WORDS:
+        if rest.lower().endswith(w):
+            state, rest = w, rest[: -len(w)].strip()
+            break
+    rest = re.sub(r"\bOptional\b", "", rest).strip()
+    return {"code": m.group(1), "name": rest.title(), "status": state}
+
+
+def current_step(ops):
+    for o in ops:
+        if o["status"] not in ("completed", "skipped"):
+            return f"{o['name']} - {o['status'].capitalize()}"
+    return "All steps done" if ops else ""
+
+
+def locate_row(page, doc, log, max_pages=80):
+    for _ in range(max_pages):
+        E.check_stop()
+        row = page.locator("tbody tr", has_text=doc)
+        if row.count():
+            return row.first
+        nb = next_button(page)
+        if nb is None or not nb.is_enabled() or nb.get_attribute("disabled") is not None:
+            return None
+        nb.click()
+        E.nap(max(0.6, LOAD_DELAY * 0.4))
+    return None
+
+
+def read_details(page, doc, wo_url, log):
+    """Open one work order from the list (searching through the pages) and read its steps. Read-only."""
+    open_work_orders(page, wo_url, log)
+    row = locate_row(page, doc, log)
+    if row is None:
+        raise ReaderError(f"{doc} was not found in the Work Orders list.")
+    row.click()
+    settle(page, 0.5)
+    if not E.until(lambda: page.get_by_role("button", name=re.compile(r"OP-\d+")).count() > 0, 20):
+        raise ReaderError(f"{doc}: its steps did not appear.")
+    ops = []
+    btns = page.get_by_role("button", name=re.compile(r"OP-\d+"))
+    for i in range(btns.count()):
+        o = parse_op(btns.nth(i).inner_text())
+        if o:
+            ops.append(o)
+    status = re.sub(r"^\s*Status\s*", "", E.read_field(page, "Status"), flags=re.I).strip()
+    return {"ops": ops, "step": current_step(ops), "status": status}

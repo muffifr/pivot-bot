@@ -1,0 +1,125 @@
+# Pivot Bot app
+
+A control panel for the Pivot work order bot. You fill in a form (or import your text file), check the plan, and press
+Start. The bot works in its own Chromium window. Everything runs on your computer; nothing is sent anywhere.
+
+## Start it
+- **Windows:** double-click **`Start Pivot Bot.vbs`**. No black window appears; the app opens in its own window. The very
+  first time a setup window shows for a few minutes (it installs what the app needs). Needs Python 3.10+ from python.org
+  with "Add python.exe to PATH" ticked.
+- Optional: double-click **`Create Desktop Shortcut.vbs`** once to get a "Pivot Bot" icon on your Desktop.
+- **Closing the window quits the app** (a few seconds later), including the Pivot browser. If a run is in progress the app
+  keeps running in the background until it ends; start Pivot Bot again to get its window back. Starting it again while it is
+  running just opens another window on the same app.
+- The window is Microsoft Edge (or Chrome) in "app mode", with no tabs or address bar. If neither is found it opens a normal
+  browser tab instead.
+- If something does not start: double-click `PivotApp.bat` (same app, with a console window you can read), and look at
+  `pivot_data\app.log`.
+- **Mac/Linux:** `sh PivotApp.sh`
+- The old command-line version still works: `pivot.bat` (see `README_CLI.md`).
+
+## The quantity rule
+If **Planned quantity** is blank the bot scales the BOM's own quantity by the drums you entered:
+- Drums entered = the number of weights of the **first** item in the homogenizer weights.
+- A BOM with "1 drum" in its name is made for 1 drum; any other BOM is made for 2 drums.
+- New quantity = BOM quantity / BOM drums x drums entered (for example 2 weights on a 1-drum BOM doubles it; 3 weights
+  on a 2-drum BOM is divided by 2 and multiplied by 3). It is kept exactly as calculated, no rounding.
+- BOMs with "cutting" in the name follow the same rule. No weights entered means the drum count is unknown, so the BOM
+  quantity is kept and the report says so. A quantity you type always wins.
+
+## Calendar
+The **Calendar** tab shows a month view of your work orders, read from Pivot's **Work Orders** list.
+- **Sync from Pivot** (needs the Pivot browser open) goes straight to the Work Orders page (address in Settings, default
+  `https://pivot-erp.com/production/workorder`) and reads the whole list in a separate browser tab, so the page you are
+  working on is not disturbed. It only reads; nothing is changed in Pivot.
+- A date is **green** when every work order on it is complete, **amber** when at least one is not, and plain when there is
+  none. Void/cancelled work orders are ignored. The number of work orders is shown in the date.
+- **Click a date** to see its work orders: number, item, status, BOM and quantity. **Load steps for this day** opens each of
+  those work orders (read-only) to show the current step, for example "Mixing - In setup", and a chip per step.
+- Work orders the app enters itself are added to the calendar automatically. The data is cached in
+  `pivot_data/workorders.json`, so the calendar opens instantly; sync again to refresh it.
+- If Sync cannot read the page it says so and saves a snapshot in the run folder: send that to Claude to adjust the reader.
+
+## Processes and rules
+- **Processes tab:** the list of steps the bot works through, in order. Type the **name** (must match the step name in Pivot,
+  not case sensitive), set its **sequence** (type a number or use the arrows), tick **Optional**, and optionally a **machine
+  type** (e.g. MIXER). **Import from the open work order** reads the step names and order from the work order that is open in
+  the Pivot browser. A **flow chart** at the top shows the current flow and, under each step, where its output comes from.
+  Click **Save processes** to keep changes.
+- **Outputs for any process:** on the New work order tab, "Outputs you give yourself" lists YOUR processes, so a new process
+  gets typed outputs (a number, or `Item=number` pairs) exactly like the built-in ones. In text files use `Process name: value`.
+- **Rules tab:** every rule has an on/off switch and says which process name it applies to (a green tick shows when the name
+  is found in your list). A rule is used only when its process name matches a process. Rules: decanting weights (with the
+  per-drum cap), "BOM name contains a word" (e.g. cutting), Output = Total Pury, Output = Total Trays, Dehydration = Filling when
+  Difference is No, skip when Difference is No, optional steps skipped by default, next input = previous actual output, and the
+  drum quantity rule. Rename a process and update its rules' process name to match. Switch a rule off and you type that output.
+- Before a run the bot compares your list with the steps on the work order in Pivot and warns about steps that are not in your
+  list (they will not be run) or a different order. Changes are saved in `pivot_data/config.json` and kept by updates.
+
+## Updates
+Updates reach the app from a link **you** host, so nothing is installed from anywhere else.
+1. Host the new `pivot-app.zip` you get from Claude:
+   - **GitHub:** create a repository, make a Release, upload `pivot-app.zip`. The link
+     `https://github.com/YOU/REPO/releases/latest/download/pivot-app.zip` always points to the newest release.
+   - **Google Drive:** upload the zip, share it as "Anyone with the link", paste the share link. To publish a new version,
+     replace the file's content (Manage versions) so the link stays the same.
+2. In the app: **Updates** tab, paste the link, **Save link**.
+3. Then **Check for updates** (or let it check when the app starts: a bar appears at the top when a newer version exists).
+   **Install** downloads it, makes a backup, replaces the app's code, and restarts the app. Your data, settings, templates,
+   calendar cache and Pivot login are never touched. The Pivot browser closes on restart, so open it again.
+4. **Roll back** (Updates tab, Backups) restores the previous version if something is wrong.
+- Optional: `python tools/make_version_json.py pivot-app.zip <zip link> "notes"` writes a `version.json` (changelog and
+  checksum). Host it next to the zip and use ITS link instead.
+- **Update from a file** installs a zip you downloaded, with no hosting.
+- Not possible for the packaged `.exe` build (the code is inside the exe): use the Python version for updates.
+
+## Using it
+1. Click **Open Pivot browser** (top right), log into Pivot there (it remembers you).
+2. In Pivot create a blank work order and leave it open (or open the released one if you want to Resume).
+3. Fill in the form on **New work order**. The **Plan** on the right updates as you type and shows exactly what the bot will
+   do, including warnings. Start stays disabled until the plan is valid and the browser is open.
+4. Pick **Ask me** or **Auto** (top bar), then **Start new work order** or **Resume open work order**.
+5. Watch **Live run**: step chips, the live log, and a banner with the result.
+
+### Ask me / Auto
+- **Ask me:** you confirm the plan, the header before saving, materials approval (a dialog with a "Materials approved"
+  button), machine problems and BOM choices.
+- **Auto:** no questions. It waits for materials approval by itself (Settings: how long and how often) and stops cleanly if
+  it needs a human.
+
+### Stop and FORCE STOP (always in the top bar, even while a question is open)
+- **Stop:** finishes the click it is on (a few seconds), then stops. Safe. Use **Resume** later.
+- **FORCE STOP:** kills the bot and its browser immediately. A work order may be left half-entered. Open it and use Resume.
+  Click **Open Pivot browser** again afterwards.
+
+### Other tabs
+- **Templates:** save the form (e.g. one per product) and load it later.
+- **History:** every run's log and debug files. **Live run > Copy report** copies the report to paste to Claude if
+  something goes wrong; "Snapshot screen" saves what the browser shows for troubleshooting.
+- **Settings:** Pivot address, location name, browser, auto-mode waiting, slow motion.
+- Form extras: import/export your `work_order.txt`.
+
+## Adding features later
+The app is built in small parts so features can be added without touching the rest:
+
+| To add... | Edit / add |
+|---|---|
+| a new rule (how outputs are computed, new sheet fields) | `pivot_app/engine.py` (`build_plan`, `parse_text_content`) |
+| a new thing the bot can do in Pivot | `pivot_app/engine.py` (Playwright steps) + a `@command("name")` in `pivot_app/worker.py` |
+| a new API endpoint | `@route("POST", "/api/...")` in `pivot_app/server.py` |
+| something read from Pivot for the calendar | `pivot_app/pivot_reader.py` |
+| how updates work | `pivot_app/updater.py` |
+| the process list and rules (defaults, options) | `pivot_app/procconfig.py`, `pivot_app/web/processes.js` |
+| a new tab in the panel | `App.addTab({...})` in `pivot_app/web/app.js` |
+| a self-contained extra (own tab + own endpoints) | a folder in `pivot_app/plugins/` (see `plugins/README.md`, example: `plugins/notes`) |
+
+Architecture: browser page <-> `server.py` (stdlib HTTP + live events) <-> `worker.py` (separate process that owns the
+Pivot browser; it can be killed instantly) <-> `engine.py` (the automation). The engine asks questions through an `io`
+object, so the same engine runs from the terminal or from the panel.
+
+## Limits
+- Tested here against an imitation of the Pivot screens, with automated checks of the panel (form, plan, dialogs, Stop,
+  Force stop). Not yet used on your live Pivot beyond what we saw in your reports.
+- The Windows-specific parts (killing the process tree with taskkill, opening folders) and `build_exe.bat` could not be tested
+  from here.
+- The panel listens on 127.0.0.1 only and uses a random token, so other websites and other computers cannot control it.

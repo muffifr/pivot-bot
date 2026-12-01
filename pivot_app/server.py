@@ -1,0 +1,922 @@
+"""Local web server for the Pivot Bot app (standard library only).
+
+  python run_app.py            starts the server and opens your browser at http://127.0.0.1:8765
+
+Layout (so features are easy to add later):
+  engine.py    the automation (rules, Playwright steps)           <- change how Pivot is driven
+  worker.py    a separate process that owns the Pivot browser     <- add worker commands with @command
+  server.py    this file: API + live events + templates/history  <- add API routes with @route
+  web/         the control panel (index.html, app.js, style.css)  <- add built-in tabs with App.addTab
+  plugins/     drop-in extras: a folder with plugin.json (+ plugin.py, + a .js tab). See plugins/README.md
+"""
+from __future__ import annotations
+
+import collections
+import importlib.util
+import json
+import mimetypes
+import os
+import queue
+import re
+import secrets
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from . import __version__
+from . import calstore
+from . import engine as E
+from . import procconfig as PC
+from . import updater as U
+
+APP_DIR = Path(__file__).resolve().parent
+WEB = APP_DIR / "web"
+PLUGINS = APP_DIR / "plugins"
+FROZEN = bool(getattr(sys, "frozen", False))
+
+
+def data_dir() -> Path:
+    d = os.environ.get("PIVOT_APP_DATA")
+    p = Path(d) if d else (Path(sys.executable).parent if FROZEN else Path.cwd()) / "pivot_data"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+DATA = data_dir()
+TOKEN = secrets.token_hex(16)
+NOWIN = ({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {})   # never flash a console window
+
+DEFAULT_SETTINGS = {
+    "url": E.DEFAULT_URL, "work_orders_url": E.DEFAULT_WO_URL, "location": E.LOCATION, "channel": "", "slow": 0,
+    "wait_minutes": 60, "poll_seconds": 60, "sync_delay": 5, "default_mode": "ask", "headless": False,
+    "update_url": "", "auto_check": True,
+}
+
+
+# ----------------------------------------------------------------------------- settings / templates
+
+def load_settings() -> dict:
+    s = dict(DEFAULT_SETTINGS)
+    f = DATA / "settings.json"
+    if f.exists():
+        try:
+            s.update(json.loads(f.read_text(encoding="utf-8")))
+        except ValueError:
+            pass
+    s["profile"] = str(DATA / "pivot_profile")
+    return s
+
+
+def save_settings(new: dict) -> dict:
+    s = load_settings()
+    for k in DEFAULT_SETTINGS:
+        if k in new:
+            s[k] = new[k]
+    (DATA / "settings.json").write_text(json.dumps({k: s[k] for k in DEFAULT_SETTINGS}, indent=2), encoding="utf-8")
+    return load_settings()
+
+
+def safe_name(n: str) -> str:
+    n = re.sub(r"[^\w\- .]", "_", str(n)).strip(" .")
+    if not n:
+        raise ValueError("a name is required")
+    return n[:80]
+
+
+def templates_dir() -> Path:
+    d = DATA / "templates"
+    d.mkdir(exist_ok=True)
+    return d
+
+
+# ----------------------------------------------------------------------------- data <-> engine
+
+def normalize_data(raw: dict) -> dict:
+    """The form sends strings; the engine wants the same structure parse_text produces."""
+    g = lambda k: str(raw.get(k) or "").strip()
+    d = {"production_item": g("production_item"), "bom": g("bom") or None, "date": g("date"),
+         "quantity": g("quantity") or None, "sheet": {}, "outputs": {}, "machines": {},
+         "run_optional": [k for k in (raw.get("run_optional") or []) if k in E.OPTIONAL_KEYS]}
+    sheet = raw.get("sheet") or {}
+    hw = sheet.get("homogenizer_weights")
+    if isinstance(hw, str):
+        hw = E.parse_weights(hw) if hw.strip() else None
+    if hw:
+        d["sheet"]["homogenizer_weights"] = hw
+    for k in ("total_pury", "total_trays", "difference"):
+        v = str(sheet.get(k) or "").strip()
+        if v:
+            d["sheet"][k] = v
+    for k, v in (raw.get("outputs") or {}).items():
+        if k not in E.KEYS:
+            raise E.DataError(f"unknown operation '{k}'")
+        if isinstance(v, str):
+            v = E.parse_output_value(v)
+        if v:
+            d["outputs"][k] = v
+    for k, v in (raw.get("machines") or {}).items():
+        if k in E.KEYS and str(v or "").strip():
+            d["machines"][k] = str(v).strip()
+    return d
+
+
+def plan_summary(plan: dict) -> dict:
+    ops = []
+    for o in plan["ops"]:
+        if o["action"] == "run":
+            out = (", ".join(f"{n.title()}={E.fmt(v)}" for n, v in o["by_item"].items()) if o.get("by_item")
+                   else f"{E.fmt(o['value'])} {E.UOM_HINT.get(o['key'], '')}".strip())
+        else:
+            out = ""
+        ops.append({"key": o["key"], "code": o["code"], "name": o["name"], "action": o["action"], "output": out,
+                    "source": o["source"], "machine": o.get("machine") or "",
+                    "bom_rule_pending": bool(o.get("bom_rule_pending"))})
+    return {"item": plan["item"], "bom": plan["bom"], "date": plan["date"].strftime("%d %b %Y"),
+            "qty": E.fmt(plan["qty"]) if plan["qty"] else "", "qty_note": plan["qty_note"],
+            "drums": plan["drums"], "ops": ops, "notes": plan["notes"],
+            "warnings": plan["warnings"]}
+
+
+def open_path(path: Path):
+    try:
+        if sys.platform.startswith("win"):
+            os.startfile(str(path))      # noqa
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+        else:
+            subprocess.Popen(["xdg-open", str(path)])
+    except Exception:
+        pass
+
+
+# ----------------------------------------------------------------------------- worker management
+
+def kill_tree(proc):
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, **NOWIN)
+        else:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
+class Core:
+    def __init__(self):
+        self.proc = None
+        self.lock = threading.Lock()
+        self.subs: list[queue.Queue] = []
+        self.buffer = collections.deque(maxlen=4000)
+        self.state = {"worker": False, "browser": False, "job": "idle", "pending_ask": None, "last_result": None}
+        self.clients = 0                  # open control-panel windows (live event connections)
+        self.seen_client = False
+        self.gone_since = None
+
+    # --- events
+    def publish(self, ev: dict):
+        t = ev.get("type")
+        if t == "sync_rows":                                  # rows read from Pivot (or from the bot's own runs)
+            STORE.upsert(ev.get("rows", []), ev.get("source", "pivot"), sync=ev.get("source") == "pivot")
+            return self.publish({"type": "calendar", "state": "updated"})
+        if t == "sync_details":
+            STORE.set_details(ev.get("doc", ""), ev.get("details", {}))
+            return self.publish({"type": "calendar", "state": "updated"})
+        if t == "sync":
+            self.state["sync"] = {"state": ev.get("state"), "text": ev.get("text", "")}
+        if t == "worker":
+            self.state["worker"] = bool(ev.get("ready"))
+            if not ev.get("ready"):
+                self.state.update(browser=False, job="idle", pending_ask=None)
+        elif t == "browser":
+            self.state["browser"] = bool(ev.get("ready"))
+        elif t == "job":
+            if ev.get("state") == "running":
+                self.state.update(job="running", last_result=None)
+            elif ev.get("state") in ("finished", "error"):
+                self.close_pending()
+                self.state.update(job="idle", last_result=ev)
+        elif t == "ask":
+            self.state["pending_ask"] = ev
+        elif t == "ask_closed":
+            self.state["pending_ask"] = None
+        ev["ts"] = time.strftime("%H:%M:%S")
+        with self.lock:
+            self.buffer.append(ev)
+            for q in list(self.subs):
+                q.put(ev)
+
+    def close_pending(self):
+        ask = self.state.get("pending_ask")
+        if ask:
+            self.state["pending_ask"] = None
+            self.publish({"type": "ask_closed", "id": ask.get("id")})
+
+    def subscribe(self):
+        q: queue.Queue = queue.Queue()
+        with self.lock:
+            self.clients += 1
+            self.seen_client = True
+            self.gone_since = None
+            for ev in self.buffer:
+                q.put(ev)
+            self.subs.append(q)
+        return q
+
+    def unsubscribe(self, q):
+        with self.lock:
+            if q in self.subs:
+                self.subs.remove(q)
+            self.clients = max(0, self.clients - 1)
+            if self.clients == 0:
+                self.gone_since = time.time()
+
+    # --- process
+    def alive(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def start_worker(self):
+        if self.alive():
+            return
+        exe = sys.executable
+        if exe.lower().endswith("pythonw.exe") and Path(exe[:-5] + ".exe").exists():
+            exe = exe[:-5] + ".exe"                      # the worker needs real stdin/stdout pipes
+        cmd = [exe, "--worker"] if FROZEN else [exe, str(APP_DIR.parent / "run_app.py"), "--worker"]
+        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+        kw = ({"start_new_session": True} if os.name != "nt"
+              else {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW})
+        self.proc = subprocess.Popen(cmd, cwd=str(DATA), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                                     bufsize=1, **kw)
+        threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
+
+    def _read(self, proc):
+        for line in proc.stdout:
+            line = line.rstrip("\n")
+            try:
+                ev = json.loads(line)
+                if not isinstance(ev, dict):
+                    raise ValueError
+            except ValueError:
+                ev = {"type": "log", "line": line}
+            self.publish(ev)
+        if proc is self.proc:
+            self.publish({"type": "worker", "ready": False, "reason": "the bot process ended"})
+
+    def send(self, obj: dict):
+        if not self.alive():
+            raise RuntimeError("the bot is not running: click 'Open Pivot browser'")
+        self.proc.stdin.write(json.dumps(obj) + "\n")
+        self.proc.stdin.flush()
+
+    def force_stop(self):
+        proc, self.proc = self.proc, None
+        kill_tree(proc)
+        self.close_pending()
+        self.publish({"type": "log", "line": "!!! FORCE STOP: the bot and its browser were killed. If a work order was "
+                                              "partly entered, open it in Pivot and use Resume."})
+        self.publish({"type": "worker", "ready": False, "reason": "force stopped"})
+        self.publish({"type": "job", "state": "finished", "stopped": "FORCE STOPPED by you", "run_dir": "",
+                      "docno": "", "warnings": [], "results": []})
+
+    def shutdown(self):
+        try:
+            if self.alive():
+                self.send({"cmd": "quit"})
+                self.proc.wait(timeout=3)
+        except Exception:
+            pass
+        kill_tree(self.proc)
+
+
+CONFIG_FILE = DATA / "config.json"
+
+
+def load_config_raw() -> dict:
+    try:
+        return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def apply_saved_config():
+    try:
+        E.apply_config(load_config_raw())
+    except PC.ConfigError:
+        E.apply_config({})
+
+
+apply_saved_config()
+STORE = calstore.Store(DATA / "workorders.json")
+CORE = Core()
+
+
+# ----------------------------------------------------------------------------- API routes
+
+ROUTES: dict = {}
+
+
+def route(method: str, path: str):
+    def deco(fn):
+        ROUTES[(method, path)] = fn
+        return fn
+    return deco
+
+
+def ping_payload():
+    return {"app": "pivot-bot", "version": __version__, "pid": os.getpid()}
+
+
+@route("GET", "/api/state")
+def api_state(q, body):
+    return {**CORE.state, "version": __version__, "data_dir": str(DATA), "clients": CORE.clients}
+
+
+@route("POST", "/api/plan")
+def api_plan(q, body):
+    try:
+        data = normalize_data(body["data"])
+        return {"ok": True, "plan": plan_summary(E.build_plan(data)), "data": data}
+    except (E.DataError, KeyError) as e:
+        return {"ok": False, "error": str(e)}
+
+
+@route("POST", "/api/open_browser")
+def api_open_browser(q, body):
+    CORE.start_worker()
+    CORE.send({"cmd": "open_browser", "settings": load_settings()})
+    return {"ok": True}
+
+
+@route("POST", "/api/close_browser")
+def api_close_browser(q, body):
+    if CORE.alive():
+        CORE.send({"cmd": "close_browser"})
+    return {"ok": True}
+
+
+@route("POST", "/api/run")
+def api_run(q, body):
+    if CORE.state["job"] == "running":
+        return {"ok": False, "error": "a job is already running"}
+    try:
+        data = normalize_data(body["data"])
+        E.build_plan(data)
+    except (E.DataError, KeyError) as e:
+        return {"ok": False, "error": str(e)}
+    CORE.send({"cmd": "run", "mode": body.get("mode", "new"), "auto": bool(body.get("auto")), "data": data,
+               "settings": load_settings(), "config": {"processes": [{k: p[k] for k in ("name", "optional", "machine")} for p in E.PROCESSES],
+                                                       "rules": {k: dict(v) for k, v in E.RULES_CFG.items()}}})
+    return {"ok": True}
+
+
+@route("POST", "/api/answer")
+def api_answer(q, body):
+    CORE.send({"cmd": "answer", "id": body["id"], "value": body.get("value", "")})
+    CORE.close_pending()
+    return {"ok": True}
+
+
+@route("POST", "/api/stop")
+def api_stop(q, body):
+    if CORE.alive():
+        CORE.send({"cmd": "stop"})
+        CORE.publish({"type": "log", "line": "Stop requested: finishing the current click, then stopping..."})
+    return {"ok": True}
+
+
+@route("POST", "/api/force_stop")
+def api_force_stop(q, body):
+    CORE.force_stop()
+    return {"ok": True}
+
+
+@route("POST", "/api/goto")
+def api_goto(q, body):
+    CORE.send({"cmd": "goto", "url": body.get("url", "")})
+    return {"ok": True}
+
+
+@route("POST", "/api/probe")
+def api_probe(q, body):
+    CORE.send({"cmd": "probe"})
+    return {"ok": True}
+
+
+@route("POST", "/api/import_text")
+def api_import_text(q, body):
+    try:
+        return {"ok": True, "data": E.parse_text_content(body.get("text", ""))}
+    except E.DataError as e:
+        return {"ok": False, "error": str(e)}
+
+
+@route("POST", "/api/export_text")
+def api_export_text(q, body):
+    try:
+        return {"ok": True, "text": E.data_to_text(normalize_data(body["data"]))}
+    except (E.DataError, KeyError) as e:
+        return {"ok": False, "error": str(e)}
+
+
+@route("GET", "/api/settings")
+def api_get_settings(q, body):
+    return load_settings()
+
+
+@route("POST", "/api/settings")
+def api_set_settings(q, body):
+    return save_settings(body)
+
+
+@route("GET", "/api/templates")
+def api_templates(q, body):
+    return [{"name": f.stem, "mtime": f.stat().st_mtime} for f in sorted(templates_dir().glob("*.json"))]
+
+
+@route("POST", "/api/templates/save")
+def api_tpl_save(q, body):
+    name = safe_name(body.get("name"))
+    (templates_dir() / f"{name}.json").write_text(json.dumps(body["data"], indent=2), encoding="utf-8")
+    return {"ok": True, "name": name}
+
+
+@route("GET", "/api/templates/load")
+def api_tpl_load(q, body):
+    f = templates_dir() / f"{safe_name(q.get('name', [''])[0])}.json"
+    return {"ok": f.exists(), "data": json.loads(f.read_text(encoding="utf-8")) if f.exists() else None}
+
+
+@route("POST", "/api/templates/delete")
+def api_tpl_delete(q, body):
+    f = templates_dir() / f"{safe_name(body.get('name'))}.json"
+    if f.exists():
+        f.unlink()
+    return {"ok": True}
+
+
+@route("GET", "/api/runs")
+def api_runs(q, body):
+    root = DATA / "runs"
+    out = []
+    for d in sorted(root.glob("*"), reverse=True)[:60] if root.exists() else []:
+        log = d / "run.log"
+        tail = ""
+        if log.exists():
+            lines = [l for l in log.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
+            tail = lines[-1][:160] if lines else ""
+        out.append({"id": d.name, "debug_files": len(list(d.glob("debug*"))), "tail": tail})
+    return out
+
+
+@route("GET", "/api/runs/log")
+def api_run_log(q, body):
+    f = DATA / "runs" / safe_name(q.get("id", [""])[0]) / "run.log"
+    return {"text": f.read_text(encoding="utf-8", errors="replace")[-200000:] if f.exists() else ""}
+
+
+@route("POST", "/api/open_folder")
+def api_open_folder(q, body):
+    p = DATA / "runs" / safe_name(body["id"]) if body.get("id") else DATA
+    open_path(p)
+    return {"ok": True}
+
+
+@route("POST", "/api/shutdown")
+def api_shutdown(q, body):
+    CORE.shutdown()
+    threading.Thread(target=lambda: (time.sleep(0.3), os._exit(0)), daemon=True).start()
+    return {"ok": True}
+
+
+# ----------------------------------------------------------------------------- processes and rules
+
+def config_payload() -> dict:
+    rules = [dict(id=r["id"], scope=r["scope"], title=r["title"], desc=r["desc"], enabled=E.RULES_CFG[r["id"]]["enabled"],
+                  params=E.RULES_CFG[r["id"]]["params"]) for r in PC.RULES]
+    return {"processes": [dict(p) for p in E.PROCESSES], "rules": rules, "defaults": PC.DEFAULT_PROCESSES}
+
+
+@route("GET", "/api/config")
+def api_config(q, body):
+    return config_payload()
+
+
+@route("POST", "/api/config/save")
+def api_config_save(q, body):
+    cur = {"processes": [{k: p[k] for k in ("name", "optional", "machine")} for p in E.PROCESSES],
+           "rules": {k: dict(v) for k, v in E.RULES_CFG.items()}}
+    new = dict(cur)
+    if "processes" in body:
+        new["processes"] = body["processes"]
+    if "rules" in body:
+        new["rules"] = {**cur["rules"], **body["rules"]}
+    try:
+        E.apply_config(new)
+    except PC.ConfigError as e:
+        E.apply_config(cur)
+        return {"ok": False, "error": str(e)}
+    out = {"processes": [{k: p[k] for k in ("name", "optional", "machine")} for p in E.PROCESSES],
+           "rules": {k: dict(v) for k, v in E.RULES_CFG.items()}}
+    CONFIG_FILE.write_text(json.dumps(out, indent=1), encoding="utf-8")
+    CORE.publish({"type": "config", "state": "saved"})
+    return {"ok": True}
+
+
+@route("POST", "/api/config/reset")
+def api_config_reset(q, body):
+    if CONFIG_FILE.exists():
+        CONFIG_FILE.unlink()
+    E.apply_config({})
+    CORE.publish({"type": "config", "state": "saved"})
+    return {"ok": True}
+
+
+@route("POST", "/api/config/import")
+def api_config_import(q, body):
+    if not CORE.alive() or not CORE.state["browser"]:
+        return {"ok": False, "error": "Open the Pivot browser first."}
+    CORE.send({"cmd": "read_processes"})
+    return {"ok": True}
+
+
+# ----------------------------------------------------------------------------- calendar
+
+@route("GET", "/api/calendar")
+def api_calendar(q, body):
+    return STORE.snapshot()
+
+
+def _need_browser():
+    if not CORE.alive() or not CORE.state["browser"]:
+        raise RuntimeError("Open the Pivot browser first.")
+    if CORE.state["job"] == "running":
+        raise RuntimeError("A run is in progress: wait for it to finish or stop it.")
+    if (CORE.state.get("sync") or {}).get("state") == "running":
+        raise RuntimeError("A sync is already running.")
+
+
+@route("POST", "/api/calendar/sync")
+def api_cal_sync(q, body):
+    _need_browser()
+    CORE.send({"cmd": "sync_list", "settings": load_settings()})
+    return {"ok": True}
+
+
+@route("POST", "/api/calendar/details")
+def api_cal_details(q, body):
+    _need_browser()
+    docs = [d for d in (body.get("docs") or []) if d]
+    CORE.send({"cmd": "sync_details", "docs": docs, "settings": load_settings()})
+    return {"ok": True}
+
+
+@route("POST", "/api/calendar/clear")
+def api_cal_clear(q, body):
+    STORE.clear()
+    CORE.publish({"type": "calendar", "state": "updated"})
+    return {"ok": True}
+
+
+# ----------------------------------------------------------------------------- updates
+
+_PENDING = {}
+
+
+def _restart_later():
+    def go():
+        time.sleep(1.2)
+        try:
+            port = int((DATA / "app.port").read_text())
+        except Exception:
+            port = 8765
+        cmd = U.restart_command(port)
+        CORE.shutdown()
+        subprocess.Popen(cmd, cwd=str(U.ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **NOWIN)
+        os._exit(0)
+    threading.Thread(target=go, daemon=True).start()
+
+
+@route("GET", "/api/update/status")
+def api_upd_status(q, body):
+    return {"current": __version__, "backups": U.list_backups(DATA), "frozen": FROZEN, "url": load_settings().get("update_url", "")}
+
+
+@route("POST", "/api/update/check")
+def api_upd_check(q, body):
+    url = body.get("url") or load_settings().get("update_url")
+    if not url:
+        return {"ok": False, "error": "Set the update link first."}
+    try:
+        r = U.check(url)
+    except U.UpdateError as e:
+        return {"ok": False, "error": str(e)}
+    _PENDING.clear()
+    _PENDING.update(zip_bytes=r.pop("_zip"), zip_url=r["zip_url"], sha256=r["sha256"], latest=r["latest"])
+    return {"ok": True, **r}
+
+
+def _install(data: bytes, sha=None):
+    if CORE.state["job"] == "running":
+        return {"ok": False, "error": "A run is in progress: wait for it to finish or stop it first."}
+    try:
+        res = U.install_zip(data, DATA, sha)
+    except U.UpdateError as e:
+        return {"ok": False, "error": str(e)}
+    _restart_later()
+    return {"ok": True, "restarting": True, **res}
+
+
+@route("POST", "/api/update/install")
+def api_upd_install(q, body):
+    if not _PENDING:
+        return {"ok": False, "error": "Check for updates first."}
+    try:
+        data = _PENDING.get("zip_bytes") or U.fetch(_PENDING["zip_url"])
+    except U.UpdateError as e:
+        return {"ok": False, "error": str(e)}
+    return _install(data, _PENDING.get("sha256"))
+
+
+@route("POST", "/api/update/file")
+def api_upd_file(q, body):
+    import base64
+    return _install(base64.b64decode(body.get("b64", "")))
+
+
+@route("POST", "/api/update/rollback")
+def api_upd_rollback(q, body):
+    if CORE.state["job"] == "running":
+        return {"ok": False, "error": "A run is in progress."}
+    try:
+        res = U.rollback(DATA, body.get("name"))
+    except U.UpdateError as e:
+        return {"ok": False, "error": str(e)}
+    _restart_later()
+    return {"ok": True, "restarting": True, **res}
+
+
+# ----------------------------------------------------------------------------- plugins
+
+PLUGIN_LIST: list = []
+
+
+class PluginAPI:
+    """What a plugin's register(api) receives."""
+
+    def __init__(self, name):
+        self.name, self.core, self.data_dir, self.engine = name, CORE, DATA, E
+
+    def route(self, method, path):
+        return route(method, f"/api/plugins/{self.name}{path}")
+
+
+def load_plugins():
+    if not PLUGINS.exists():
+        return
+    for d in sorted(PLUGINS.iterdir()):
+        meta_f = d / "plugin.json"
+        if not meta_f.exists():
+            continue
+        try:
+            meta = json.loads(meta_f.read_text(encoding="utf-8"))
+            if (d / "plugin.py").exists():
+                spec = importlib.util.spec_from_file_location(f"pivot_plugin_{d.name}", d / "plugin.py")
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                if hasattr(mod, "register"):
+                    mod.register(PluginAPI(d.name))
+            PLUGIN_LIST.append({"name": d.name, "title": meta.get("title", d.name), "script": meta.get("script", "")})
+        except Exception as e:
+            print(f"plugin {d.name} failed to load: {e}")
+
+
+@route("GET", "/api/plugins")
+def api_plugins(q, body):
+    return PLUGIN_LIST
+
+
+# ----------------------------------------------------------------------------- HTTP
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "PivotBot"
+
+    def log_message(self, *a):
+        pass
+
+    def _host_ok(self):
+        host = (self.headers.get("Host") or "").split(":")[0]
+        return host in ("127.0.0.1", "localhost")
+
+    def _send(self, code, payload, ctype="application/json"):
+        data = payload if isinstance(payload, bytes) else (json.dumps(payload, default=str).encode("utf-8")
+                                                          if ctype == "application/json" else payload.encode("utf-8"))
+        self.send_response(code)
+        self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith("text") or "json" in ctype else ""))
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _static(self, base: Path, rel: str):
+        f = (base / rel).resolve()
+        if base.resolve() not in f.parents and f != base.resolve() or not f.is_file():
+            return self._send(404, {"error": "not found"})
+        ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
+        self._send(200, f.read_bytes(), ctype)
+
+    def _handle(self, method):
+        if not self._host_ok():
+            return self._send(403, {"error": "bad host"})
+        u = urlparse(self.path)
+        q = parse_qs(u.query)
+        if method == "GET" and u.path in ("/", "/index.html"):
+            html = (WEB / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", TOKEN)
+            return self._send(200, html, "text/html")
+        if method == "GET" and u.path.startswith("/static/"):
+            return self._static(WEB, u.path[len("/static/"):])
+        if method == "GET" and u.path.startswith("/plugins/"):
+            rel = u.path[len("/plugins/"):]
+            return self._static(PLUGINS, rel)
+        if u.path == "/api/ping":
+            return self._send(200, ping_payload())
+        if not u.path.startswith("/api/"):
+            return self._send(404, {"error": "not found"})
+        if (self.headers.get("X-Token") or (q.get("token") or [""])[0]) != TOKEN:
+            return self._send(403, {"error": "bad token"})
+        if u.path == "/api/events":
+            return self._events()
+        fn = ROUTES.get((method, u.path))
+        if not fn:
+            return self._send(404, {"error": f"no such API {u.path}"})
+        body = {}
+        if method == "POST":
+            n = int(self.headers.get("Content-Length") or 0)
+            if n:
+                try:
+                    body = json.loads(self.rfile.read(n).decode("utf-8"))
+                except ValueError:
+                    return self._send(400, {"error": "bad json"})
+        try:
+            self._send(200, fn(q, body))
+        except Exception as e:
+            self._send(200, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+
+    def _events(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+        q = CORE.subscribe()
+        try:
+            while True:
+                try:
+                    ev = q.get(timeout=2)
+                    self.wfile.write(b"data: " + json.dumps(ev, default=str).encode("utf-8") + b"\n\n")
+                except queue.Empty:
+                    self.wfile.write(b": keepalive\n\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            CORE.unsubscribe(q)
+
+    def do_GET(self):
+        self._handle("GET")
+
+    def do_POST(self):
+        self._handle("POST")
+
+
+def find_app_browser():
+    """Edge or Chrome, to show the panel as its own window (no tabs, no address bar)."""
+    env = os.environ.get("PIVOT_BROWSER")
+    if env and Path(env).exists():
+        return env
+    cands = []
+    if sys.platform.startswith("win"):
+        for base in filter(None, [os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"),
+                                  os.environ.get("LocalAppData")]):
+            cands += [Path(base) / "Microsoft/Edge/Application/msedge.exe", Path(base) / "Google/Chrome/Application/chrome.exe"]
+    elif sys.platform == "darwin":
+        cands = [Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+                 Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")]
+    else:
+        cands = [Path(w) for n in ("microsoft-edge", "google-chrome", "chromium", "chromium-browser", "chrome")
+                 for w in [shutil.which(n)] if w]
+    return next((str(c) for c in cands if c.exists()), None)
+
+
+def open_app_window(url: str) -> bool:
+    exe = find_app_browser()
+    if exe:
+        args = [exe, f"--app={url}", f"--user-data-dir={DATA / 'ui_profile'}", "--window-size=1400,920",
+                "--no-first-run", "--no-default-browser-check", "--disable-session-crashed-bubble"]
+        args += shlex.split(os.environ.get("PIVOT_BROWSER_ARGS", ""))
+        try:
+            subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **NOWIN)
+            return True
+        except OSError:
+            pass
+    webbrowser.open(url)
+    return False
+
+
+def existing_instance():
+    """Port of a Pivot Bot that is already running, else None."""
+    f = DATA / "app.port"
+    try:
+        port = int(f.read_text().strip())
+        import urllib.request
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ping", timeout=1.5) as r:
+            if json.loads(r.read().decode()).get("app") == "pivot-bot":
+                return port
+    except Exception:
+        pass
+    return None
+
+
+def main(argv=None):
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--no-browser", action="store_true", help="do not open a window (also keeps the app running)")
+    ap.add_argument("--keep-alive", action="store_true", help="do not quit when the last window closes")
+    ap.add_argument("--restart", action="store_true", help="internal: started by an update; waits for the old app to exit")
+    args = ap.parse_args(argv)
+    if args.restart:                                   # wait for the old instance to let go of its port
+        t0 = time.time()
+        while time.time() - t0 < 25 and existing_instance():
+            time.sleep(0.4)
+        time.sleep(0.5)
+    running = None if args.restart else existing_instance()
+    if running and not args.no_browser:
+        open_app_window(f"http://127.0.0.1:{running}/")          # already running: just open another window
+        return
+    load_plugins()
+    srv = None
+    for port in range(args.port, args.port + 20):
+        try:
+            srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+            srv.daemon_threads = True
+            break
+        except OSError:
+            continue
+    if srv is None:
+        sys.exit("No free port found near " + str(args.port))
+    port = srv.server_address[1]
+    url = f"http://127.0.0.1:{port}/"
+    (DATA / "app.port").write_text(str(port))
+    print(f"Pivot Bot {__version__} is running at {url}   (data folder: {DATA})", flush=True)
+    for sig in ("SIGTERM", "SIGBREAK", "SIGHUP"):
+        if hasattr(signal, sig):
+            try:
+                signal.signal(getattr(signal, sig), lambda *a: sys.exit(0))
+            except (ValueError, OSError):
+                pass
+    auto_exit = not (args.no_browser or args.keep_alive)
+
+    def watchdog():
+        """Quit when the last window has been closed (unless a run or a question is still open)."""
+        start = time.time()
+        while True:
+            time.sleep(1)
+            busy = CORE.state["job"] == "running" or CORE.state["pending_ask"]
+            if CORE.clients == 0 and not busy:
+                gone = CORE.gone_since or start
+                if (CORE.seen_client and time.time() - gone > 5) or (not CORE.seen_client and time.time() - start > 45):
+                    CORE.shutdown()
+                    os._exit(0)
+
+    if auto_exit:
+        threading.Thread(target=watchdog, daemon=True).start()
+    if not (args.no_browser or args.restart):
+        threading.Timer(0.4, lambda: open_app_window(url)).start()
+    try:
+        srv.serve_forever()
+    except (KeyboardInterrupt, SystemExit):
+        pass
+    finally:
+        CORE.shutdown()
+        try:
+            (DATA / "app.port").unlink()
+        except OSError:
+            pass
+
+
+if __name__ == "__main__":
+    main()

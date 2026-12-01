@@ -1,0 +1,338 @@
+"""Worker process. Owns the Pivot browser (Playwright) and runs jobs.
+
+It talks to the server with JSON lines:  server -> worker on stdin, worker -> server on the real stdout.
+Everything the engine prints is turned into {"type": "log"} events.  Because it is a separate process the
+server can kill it instantly (Force stop).
+
+Add a new worker command with the @command("name") decorator below.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import queue
+import sys
+import threading
+import time
+import traceback
+
+def _std(fd, mode):
+    s = sys.stdout if fd == 1 else sys.stdin
+    return s if s is not None else os.fdopen(fd, mode, encoding="utf-8", buffering=1 if fd == 1 else -1)
+
+
+PROTO = _std(1, "w")                    # the real stdout: protocol messages only
+STDIN = _std(0, "r")
+_send_lock = threading.Lock()
+
+
+def send(**obj):
+    with _send_lock:
+        PROTO.write(json.dumps(obj, default=str) + "\n")
+        PROTO.flush()
+
+
+class LogWriter:
+    """Replaces sys.stdout/stderr: every printed line becomes a log event."""
+
+    def __init__(self, kind="log"):
+        self.buf, self.kind = "", kind
+
+    def write(self, s):
+        self.buf += s
+        while "\n" in self.buf:
+            line, self.buf = self.buf.split("\n", 1)
+            send(type=self.kind, line=line)
+        return len(s)
+
+    def flush(self):
+        pass
+
+
+sys.stdout = LogWriter("log")
+sys.stderr = LogWriter("log")
+
+from . import engine as E   # noqa: E402  (after stdout is redirected on purpose)
+
+ANSWERS: dict = {}
+ANS_CV = threading.Condition()
+CMDS: "queue.Queue[dict|None]" = queue.Queue()
+HANDLERS = {}
+STATE = {"pw": None, "ctx": None, "args": None}
+
+
+def command(name):
+    def deco(fn):
+        HANDLERS[name] = fn
+        return fn
+    return deco
+
+
+class JsonIO:
+    """What the engine uses to ask the human: it becomes a dialog in the web page."""
+
+    def __init__(self):
+        self.n = 0
+
+    def ask(self, kind, text, choices=None, allow_text=False):
+        self.n += 1
+        qid = self.n
+        send(type="ask", id=qid, kind=kind, text=text, choices=[[v, l] for v, l in (choices or [])],
+             allow_text=allow_text)
+        with ANS_CV:
+            while qid not in ANSWERS:
+                if E.STOP.is_set():
+                    send(type="ask_closed", id=qid)
+                    raise E.Stopped()
+                ANS_CV.wait(0.3)
+            return ANSWERS.pop(qid)
+
+
+def make_args(settings: dict):
+    s = settings or {}
+    return argparse.Namespace(
+        profile=s.get("profile") or "pivot_profile", headless=bool(s.get("headless")),
+        slow=int(s.get("slow") or 0), channel=(s.get("channel") or None), url=s.get("url") or E.DEFAULT_URL,
+        wait_minutes=float(s.get("wait_minutes") or 60), poll_seconds=float(s.get("poll_seconds") or 60),
+        yes=False, location=s.get("location") or E.LOCATION,
+        work_orders_url=s.get("work_orders_url") or E.DEFAULT_WO_URL,
+        sync_delay=float(s.get("sync_delay") if s.get("sync_delay") not in (None, "") else 5))
+
+
+def reader():
+    for line in STDIN:
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        c = msg.get("cmd")
+        if c == "answer":
+            with ANS_CV:
+                ANSWERS[msg["id"]] = msg.get("value", "")
+                ANS_CV.notify_all()
+        elif c == "stop":
+            E.STOP.set()
+            with ANS_CV:
+                ANS_CV.notify_all()
+        else:
+            CMDS.put(msg)
+    # The app went away (closed, crashed or killed): stop any job, close the browser, never linger as an orphan.
+    E.STOP.set()
+    CMDS.put(None)
+    time.sleep(8)
+    os._exit(0)
+
+
+def browser_alive():
+    ctx = STATE["ctx"]
+    try:
+        return bool(ctx and [p for p in ctx.pages if not p.is_closed()])
+    except Exception:
+        return False
+
+
+def announce():
+    send(type="browser", ready=browser_alive())
+
+
+@command("open_browser")
+def open_browser(msg):
+    if browser_alive():
+        announce()
+        return
+    from playwright.sync_api import sync_playwright
+    args = make_args(msg.get("settings"))
+    STATE["args"] = args
+    if STATE["pw"] is None:
+        STATE["pw"] = sync_playwright().start()
+    ctx, page = E.launch(STATE["pw"], args)
+    STATE["ctx"] = ctx
+    page.goto(args.url)
+    print("Browser open. Log into Pivot there if asked, then open a work order.")
+    announce()
+
+
+@command("goto")
+def goto(msg):
+    E.live_page(STATE["ctx"]).goto(msg.get("url") or STATE["args"].url)
+
+
+@command("probe")
+def probe(msg):
+    run = E.Run(STATE["args"], False, JsonIO())
+    run.debug(E.live_page(STATE["ctx"]), "probe")
+    send(type="probe", dir=str(run.dir))
+
+
+@command("run")
+def run_job(msg):
+    if not browser_alive():
+        send(type="job", state="error", text="The Pivot browser is not open. Click 'Open Pivot browser' first.")
+        return
+    args = make_args(msg.get("settings"))
+    args.yes = bool(msg.get("auto"))
+    E.STOP.clear()
+    try:
+        E.apply_config(msg.get("config"))
+        plan = E.build_plan(msg["data"])
+    except (E.DataError, E.PC.ConfigError) as e:
+        send(type="job", state="error", text=f"DATA PROBLEM: {e}")
+        return
+    send(type="job", state="running", mode=msg.get("mode"), auto=bool(msg.get("auto")))
+    E.show_plan(plan)
+    run = E.execute(E.live_page(STATE["ctx"]), args, plan, resume=(msg.get("mode") == "resume"),
+                    auto=bool(msg.get("auto")), io=JsonIO())
+    try:
+        if str(run.docno).startswith("WO-"):
+            import re as _re
+            st = _re.sub(r"^\s*Status\s*", "", E.read_field(E.live_page(STATE["ctx"]), "Status"), flags=_re.I).strip()
+            send(type="sync_rows", source="bot", rows=[{"doc": run.docno, "date": plan["date"].isoformat(), "item": plan["item"],
+                                                         "status": st, "bom": plan["bom"] or "",
+                                                         "qty": E.fmt(plan["qty"]) if plan["qty"] else ""}])
+    except Exception:
+        pass
+    send(type="job", state="finished", run_dir=str(run.dir), stopped=run.stopped, docno=run.docno,
+         warnings=run.warnings, results=run.results)
+
+
+def _sync_log(text):
+    send(type="sync", state="running", text=text)
+
+
+def _in_new_tab():
+    page = STATE["ctx"].new_page()
+    return page
+
+
+@command("sync_list")
+def sync_list(msg):
+    """Read the whole Work Orders list from Pivot (in its own tab) for the calendar."""
+    from . import pivot_reader as R
+    if not browser_alive():
+        send(type="sync", state="error", text="Open the Pivot browser first.")
+        return
+    args = make_args(msg.get("settings"))
+    R.set_delay(args.sync_delay)
+    E.STOP.clear()
+    dbg = E.Run(args, False, JsonIO())
+    page = None
+    send(type="sync", state="running", text="Opening the Work Orders list in a separate tab...")
+    try:
+        page = _in_new_tab()
+        R.open_work_orders(page, args.work_orders_url, _sync_log)
+        raw, cols = R.read_list(page, _sync_log)
+        recs, undated, order = R.to_records(raw)
+        send(type="sync_rows", rows=recs, source="pivot")
+        send(type="sync", state="done", count=len(recs), undated=undated, order=order,
+             text=f"Read {len(recs)} work orders from Pivot" + (f" ({undated} without a readable date)" if undated else ""))
+    except E.Quit:
+        send(type="sync", state="error", text="Stopped.")
+    except Exception as e:
+        try:
+            if page:
+                dbg.debug(page, "sync_list")
+        except Exception:
+            pass
+        send(type="sync", state="error", text=f"{e}  (a snapshot of the page was saved in {dbg.dir})")
+    finally:
+        try:
+            if page:
+                page.close()
+        except Exception:
+            pass
+
+
+@command("sync_details")
+def sync_details(msg):
+    """Open the given work orders (read-only) and read their steps."""
+    from . import pivot_reader as R
+    if not browser_alive():
+        send(type="sync", state="error", text="Open the Pivot browser first.")
+        return
+    args = make_args(msg.get("settings"))
+    R.set_delay(args.sync_delay)
+    E.STOP.clear()
+    dbg = E.Run(args, False, JsonIO())
+    docs = msg.get("docs") or []
+    page = None
+    try:
+        page = _in_new_tab()
+        for n, doc in enumerate(docs, 1):
+            send(type="sync", state="running", text=f"Reading steps of {doc} ({n}/{len(docs)})...")
+            try:
+                send(type="sync_details", doc=doc, details=R.read_details(page, doc, args.work_orders_url, lambda m: None))
+            except E.Quit:
+                raise
+            except Exception as e:
+                try:
+                    dbg.debug(page, f"details_{doc}")
+                except Exception:
+                    pass
+                send(type="sync", state="running", text=f"{doc}: {e}")
+        send(type="sync", state="done", text=f"Steps loaded for {len(docs)} work order(s)")
+    except E.Quit:
+        send(type="sync", state="error", text="Stopped.")
+    except Exception as e:
+        send(type="sync", state="error", text=str(e))
+    finally:
+        try:
+            if page:
+                page.close()
+        except Exception:
+            pass
+
+
+@command("read_processes")
+def read_processes(msg):
+    """Read the step names/order from the work order that is open in the Pivot browser."""
+    if not browser_alive():
+        send(type="processes_read", error="Open the Pivot browser first.")
+        return
+    found = E.page_process_names(E.live_page(STATE["ctx"]))
+    if not found:
+        send(type="processes_read", error="No steps found on the open page. Open a work order (it lists steps like "
+                                          "'10 OP-00 - DECANTING') and try again.")
+        return
+    send(type="processes_read", processes=[{"name": n, "optional": o, "machine": ""} for n, o in found])
+
+
+@command("close_browser")
+def close_browser(msg):
+    try:
+        if STATE["ctx"]:
+            STATE["ctx"].close()
+    except Exception:
+        pass
+    STATE["ctx"] = None
+    announce()
+
+
+def main():
+    threading.Thread(target=reader, daemon=True).start()
+    send(type="worker", ready=True)
+    while True:
+        msg = CMDS.get()
+        if msg is None or msg.get("cmd") == "quit":
+            break
+        fn = HANDLERS.get(msg.get("cmd"))
+        if not fn:
+            send(type="error", text=f"unknown worker command {msg.get('cmd')}")
+            continue
+        try:
+            fn(msg)
+        except E.Quit:
+            send(type="job", state="finished", stopped="stopped by you")
+        except Exception as e:           # never let the worker die silently
+            traceback.print_exc()
+            send(type="job", state="error", text=f"{type(e).__name__}: {str(e)[:300]}")
+    close_browser({})
+    try:
+        if STATE["pw"]:
+            STATE["pw"].stop()
+    except Exception:
+        pass
+
+
+if __name__ == "__main__":
+    main()

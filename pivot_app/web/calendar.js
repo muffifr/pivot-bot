@@ -1,0 +1,72 @@
+/* Calendar tab: which dates have work orders, and whether they are complete.
+   Green = every work order that day is complete. Amber = at least one is not. Plain = no work order. */
+(() => {
+const { h, svg, $ } = App;
+let DATA = { items: [], last_sync: null };
+const today = new Date(); let cursor = new Date(today.getFullYear(), today.getMonth(), 1), selected = null, syncText = '', syncState = '';
+const pad = n => String(n).padStart(2, '0');
+const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const MONTH = d => d.toLocaleString('en-GB', { month: 'long', year: 'numeric' });
+const byDate = () => { const m = {}; for (const it of DATA.items) { if (!it.date || it.void) continue; (m[it.date] ||= []).push(it); } return m; };
+const statusClass = it => it.complete ? 'done' : /draft/i.test(it.status) ? 'skip' : /progress|setup|running/i.test(it.status) ? 'active' : 'run';
+let root, timer;
+
+async function load() { DATA = await App.api('/api/calendar'); draw(); }
+function gate() {
+  const b = $('#cal-sync'); if (!b) return;
+  const ok = App.state.browser && App.state.job !== 'running' && syncState !== 'running';
+  b.disabled = !ok; b.title = ok ? '' : (App.state.browser ? 'Busy' : 'Open the Pivot browser first');
+  const d = $('#cal-steps'); if (d) d.disabled = !ok;
+}
+function draw() {
+  if (!root) return;
+  const map = byDate(), first = new Date(cursor), start = (first.getDay() + 6) % 7, days = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(cursor.getFullYear(), cursor.getMonth(), 1 - start + i), k = iso(d), list = map[k], out = d.getMonth() !== cursor.getMonth();
+    const cls = list ? (list.every(x => x.complete) ? 'cal-green' : 'cal-amber') : '';
+    cells.push(h('button', { class: `cal-cell ${cls}${out ? ' out' : ''}${k === iso(today) ? ' today' : ''}${k === selected ? ' sel' : ''}`, 'data-date': k, onclick: () => { selected = k; draw(); } },
+      h('span', { class: 'n' }, String(d.getDate())), list ? h('span', { class: 'cnt' }, `${list.length} WO`) : ''));
+  }
+  const inMonth = Object.entries(map).filter(([k]) => k.startsWith(`${cursor.getFullYear()}-${pad(cursor.getMonth() + 1)}`));
+  const nWo = inMonth.reduce((a, [, l]) => a + l.length, 0), nGreen = inMonth.filter(([, l]) => l.every(x => x.complete)).length;
+  const undated = DATA.items.filter(x => !x.date && !x.void).length;
+  const grid = h('div', { class: 'cal-grid' }, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(x => h('div', { class: 'cal-dow' }, x)), cells);
+  const left = h('div', { class: 'card' },
+    h('div', { class: 'cal-head' },
+      h('button', { class: 'btn small', onclick: () => { cursor = new Date(cursor.getFullYear(), cursor.getMonth() - 1, 1); draw(); } }, '‹'),
+      h('h3', {}, MONTH(cursor)),
+      h('button', { class: 'btn small', onclick: () => { cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1); draw(); } }, '›'),
+      h('button', { class: 'btn small', onclick: () => { cursor = new Date(today.getFullYear(), today.getMonth(), 1); selected = iso(today); draw(); } }, 'Today'),
+      h('div', { class: 'grow' }),
+      h('span', { class: 'hint', id: 'cal-sync-text' }, syncText || (DATA.last_sync ? `Last sync: ${DATA.last_sync}` : 'Not synced yet')),
+      h('button', { class: 'btn primary', id: 'cal-sync', onclick: sync }, 'Sync from Pivot')),
+    grid,
+    h('div', { class: 'cal-legend' }, h('span', { class: 'sw cal-green' }), 'All complete', h('span', { class: 'sw cal-amber' }), 'At least one not complete', h('span', { class: 'sw' }), 'No work order',
+      h('span', { class: 'grow' }), `${MONTH(cursor)}: ${nWo} work order${nWo === 1 ? '' : 's'} on ${inMonth.length} day${inMonth.length === 1 ? '' : 's'}, ${nGreen} fully complete`),
+    undated ? h('div', { class: 'hint' }, `${undated} work order(s) have no readable date and are not shown.`) : '');
+  const list = selected ? (map[selected] || []) : [];
+  const right = h('div', { class: 'card' }, h('h3', {}, selected ? new Date(selected + 'T00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : 'Pick a date'));
+  if (!selected) right.append(h('div', { class: 'empty' }, svg('calendar'), 'Click a date to see its work orders.'));
+  else if (!list.length) right.append(h('div', { class: 'empty' }, svg('inbox'), 'No work orders on this date.'));
+  else {
+    right.append(h('div', { class: 'toolbar' }, h('button', { class: 'btn small', id: 'cal-steps', onclick: () => details(list.map(x => x.doc)) }, 'Load steps for this day')));
+    list.sort((a, b) => a.doc.localeCompare(b.doc)).forEach(it => right.append(h('div', { class: 'wo' },
+      h('div', { class: 'wo-top' }, h('b', {}, it.doc), h('span', { class: 'chip ' + statusClass(it) }, it.status || '?')),
+      h('div', { class: 'wo-item' }, it.item || '(item not read)'),
+      h('div', { class: 'wo-step' }, it.step ? ['Step: ', h('b', {}, it.step)] : h('span', { class: 'hint' }, 'Step not loaded yet (use "Load steps for this day")')),
+      it.ops && it.ops.length ? h('div', { class: 'ops mini' }, it.ops.map(o => h('span', { class: 'chip ' + (o.status === 'completed' ? 'done' : o.status === 'skipped' ? 'skip' : /setup|progress|running/.test(o.status) ? 'active' : ''), title: o.status }, o.name))) : '',
+      h('div', { class: 'src' }, [it.bom, it.qty ? 'qty ' + it.qty : '', it.source === 'bot' ? 'entered by the app' : ''].filter(Boolean).join('  -  ')))));
+  }
+  root.replaceChildren(h('div', { class: 'cal-layout' }, left, right));
+  gate();
+}
+async function sync() { const r = await App.api('/api/calendar/sync', {}); if (r.ok === false) App.toast(r.error, 5000); }
+async function details(docs) { const r = await App.api('/api/calendar/details', { docs }); if (r.ok === false) App.toast(r.error, 5000); }
+
+App.addTab({ id: 'calendar', title: 'Calendar', icon: 'calendar', after: 'run', onShow: load, render(view) { root = view; draw(); } });
+App.on('sync', ev => { syncState = ev.state; syncText = ev.text || ''; const t = $('#cal-sync-text'); if (t) t.textContent = syncText; gate(); if (ev.state === 'error') App.toast(syncText, 7000); });
+App.on('calendar', () => { clearTimeout(timer); timer = setTimeout(load, 250); });
+App.on('state', gate);
+App.on('reset', () => { syncText = ''; syncState = ''; });
+})();

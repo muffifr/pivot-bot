@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pivot Bot</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" href="/static/icon.png">
+<link rel="stylesheet" href="/static/style.css">
+<script>
+  (function () { var t = localStorage.getItem('pivot_theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.dataset.theme = t; })();
+</script>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <div class="brand"><img src="/static/icon.png" alt="" class="logo"><div><b>Pivot Bot</b><small id="ver"></small></div></div>
+    <nav id="tabs"></nav>
+    <div class="side-foot">
+      <div class="status-line"><span class="dot" id="dot-browser"></span><span id="pill-browser">Browser: not open</span></div>
+      <div class="status-line"><span class="dot" id="dot-job"></span><span id="pill-job">Idle</span></div>
+      <div class="side-actions">
+        <button id="btn-theme" class="icon-btn" title="Switch light / dark"></button>
+        <button id="btn-quit" class="icon-btn" title="Quit the app"></button>
+      </div>
+    </div>
+  </aside>
+  <div id="main">
+    <header id="top">
+      <h1 id="page-title">New work order</h1>
+      <div class="spacer"></div>
+      <div class="seg" id="mode" title="Ask me: the bot asks before important steps. Auto: runs without asking and stops cleanly if it needs you.">
+        <label><input type="radio" name="mode" value="ask" checked><span>Ask me</span></label>
+        <label><input type="radio" name="mode" value="auto"><span>Auto</span></label>
+      </div>
+      <button id="btn-open" class="btn">Open Pivot browser</button>
+      <button id="btn-stop" class="btn warn" disabled>Stop</button>
+      <button id="btn-force" class="btn danger" disabled>FORCE STOP</button>
+    </header>
+    <div id="conn" class="conn hidden"></div>
+    <main id="views"></main>
+  </div>
+</div>
+<div id="toast"></div>
+<script>window.PIVOT_TOKEN = "__TOKEN__";</script>
+<script src="/static/app.js"></script>
+<script src="/static/calendar.js"></script>
+<script src="/static/processes.js"></script>
+<script src="/static/updates.js"></script>
+</body>
+</html>

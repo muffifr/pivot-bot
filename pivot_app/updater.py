@@ -1,0 +1,190 @@
+"""In-app updates. The app is a plain folder of Python files, so an update = replace that folder.
+
+Your data (pivot_data/: settings, templates, runs, calendar cache, browser login) is never touched.
+The update link can be:
+  * a direct link to pivot-app.zip, or
+  * a link to a small version.json:  {"version": "2.2.0", "zip": "https://.../pivot-app.zip", "notes": "...", "sha256": "..."}
+Google Drive and GitHub "share" links are converted to direct download links automatically.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import zipfile
+from pathlib import Path
+
+from . import __version__
+
+APP_DIR = Path(__file__).resolve().parent
+ROOT = APP_DIR.parent
+KEEP = {".setup_done", ".pythonw", "work_order.txt", "last_data.txt", "pivot_data"}      # never overwritten
+MAX_BYTES = 60 * 1024 * 1024
+
+
+class UpdateError(Exception):
+    pass
+
+
+def vtuple(v):
+    return tuple(int(x) for x in re.findall(r"\d+", v or "0")[:4]) or (0,)
+
+
+def direct_url(u: str) -> str:
+    u = (u or "").strip()
+    m = re.search(r"drive\.google\.com/file/d/([\w-]+)", u) or re.search(r"drive\.google\.com/(?:open|uc)\?(?:.*&)?id=([\w-]+)", u)
+    if m:
+        return f"https://drive.google.com/uc?export=download&id={m.group(1)}"
+    m = re.match(r"https://github\.com/([^/]+)/([^/]+)/blob/(.+)", u)
+    if m:
+        return f"https://raw.githubusercontent.com/{m.group(1)}/{m.group(2)}/{m.group(3)}"
+    if "dropbox.com" in u:
+        return re.sub(r"[?&]dl=0", "", u) + ("&" if "?" in u else "?") + "dl=1"
+    return u
+
+
+def fetch(url: str, limit=MAX_BYTES) -> bytes:
+    url = direct_url(url)
+    if not (url.startswith("https://") or url.startswith("http://127.0.0.1") or url.startswith("http://localhost")):
+        raise UpdateError("The update link must start with https://")
+    req = urllib.request.Request(url, headers={"User-Agent": "PivotBot-Updater"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = r.read(limit + 1)
+    except Exception as e:
+        raise UpdateError(f"Could not download the update: {e}")
+    if len(data) > limit:
+        raise UpdateError("The update file is too large.")
+    return data
+
+
+def zip_version(data: bytes) -> str:
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise UpdateError("The link did not return a zip file (for Google Drive the file must be shared as 'Anyone with the link').")
+    for n in z.namelist():
+        if n.endswith("pivot_app/__init__.py"):
+            m = re.search(r'__version__\s*=\s*"([^"]+)"', z.read(n).decode("utf-8", "replace"))
+            if m:
+                return m.group(1)
+    raise UpdateError("That zip is not a Pivot Bot package (pivot_app/__init__.py not found).")
+
+
+def check(url: str) -> dict:
+    """-> {current, latest, available, notes, zip_bytes?}"""
+    data = fetch(url)
+    notes, sha, zip_data = "", None, None
+    if data.lstrip()[:1] == b"{":
+        try:
+            m = json.loads(data.decode("utf-8"))
+        except ValueError:
+            raise UpdateError("The version.json at that link is not valid.")
+        latest, notes, sha = str(m.get("version", "")), m.get("notes", ""), m.get("sha256")
+        zip_url = m.get("zip")
+        if not zip_url:
+            raise UpdateError("version.json has no 'zip' link.")
+    else:
+        zip_data = data
+        latest, zip_url = zip_version(data), url
+    return {"current": __version__, "latest": latest, "available": vtuple(latest) > vtuple(__version__),
+            "notes": notes, "zip_url": zip_url, "sha256": sha, "_zip": zip_data}
+
+
+def backups_dir(data_dir: Path) -> Path:
+    d = Path(data_dir) / "backups"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def install_zip(data: bytes, data_dir: Path, sha256: str | None = None) -> dict:
+    if getattr(sys, "frozen", False):
+        raise UpdateError("This is the packaged .exe build: it cannot update itself. Use the Python version, or rebuild the exe.")
+    if sha256 and hashlib.sha256(data).hexdigest().lower() != sha256.lower():
+        raise UpdateError("The downloaded file does not match its checksum (sha256). Nothing was changed.")
+    new_ver = zip_version(data)
+    z = zipfile.ZipFile(io.BytesIO(data))
+    names = [n for n in z.namelist() if not n.endswith("/")]
+    prefix = ""
+    for n in names:
+        if n.endswith("run_app.py"):
+            prefix = n[: -len("run_app.py")]
+            break
+    else:
+        raise UpdateError("That zip has no run_app.py: not a Pivot Bot package.")
+    if not os.access(ROOT, os.W_OK):
+        raise UpdateError(f"No permission to write to {ROOT}. Move the app to a normal folder (e.g. Documents).")
+    tmp = Path(tempfile.mkdtemp(prefix="pivot_update_"))
+    try:
+        for n in names:
+            if not n.startswith(prefix):
+                continue
+            rel = n[len(prefix):]
+            if not rel or ".." in rel.split("/") or rel.split("/")[0] in KEEP or rel.startswith("__"):
+                continue
+            dest = tmp / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(z.read(n))
+        if not (tmp / "pivot_app" / "__init__.py").exists():
+            raise UpdateError("The update is missing pivot_app/.")
+        # back up what is installed now
+        bk = backups_dir(data_dir) / f"v{__version__}_{time.strftime('%Y%m%d_%H%M%S')}"
+        bk.mkdir(parents=True)
+        shutil.copytree(APP_DIR, bk / "pivot_app", ignore=shutil.ignore_patterns("__pycache__"))
+        for f in ROOT.iterdir():
+            if f.is_file() and f.name not in KEEP:
+                shutil.copy2(f, bk / f.name)
+        old_req = (ROOT / "requirements.txt").read_text(encoding="utf-8") if (ROOT / "requirements.txt").exists() else ""
+        # swap in the new code
+        shutil.rmtree(APP_DIR, ignore_errors=True)
+        shutil.copytree(tmp / "pivot_app", APP_DIR)
+        for f in tmp.iterdir():
+            if f.is_file():
+                shutil.copy2(f, ROOT / f.name)
+            elif f.is_dir() and f.name != "pivot_app":
+                shutil.copytree(f, ROOT / f.name, dirs_exist_ok=True)
+        new_req = (ROOT / "requirements.txt").read_text(encoding="utf-8") if (ROOT / "requirements.txt").exists() else ""
+        pip_note = ""
+        if new_req.strip() != old_req.strip():
+            r = subprocess.run([sys.executable.replace("pythonw.exe", "python.exe"), "-m", "pip", "install", "-q", "-r",
+                                str(ROOT / "requirements.txt")], capture_output=True, text=True,
+                               **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}))
+            pip_note = "" if r.returncode == 0 else "Some new components could not be installed automatically (run Setup.bat)."
+        return {"version": new_ver, "backup": str(bk), "note": pip_note}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def list_backups(data_dir: Path):
+    return sorted([b.name for b in backups_dir(data_dir).iterdir() if b.is_dir()], reverse=True)
+
+
+def rollback(data_dir: Path, name: str | None = None) -> dict:
+    bs = list_backups(data_dir)
+    if not bs:
+        raise UpdateError("There is no backup to go back to.")
+    src = backups_dir(data_dir) / (name or bs[0])
+    if not (src / "pivot_app").is_dir():
+        raise UpdateError("That backup is incomplete.")
+    ver = re.search(r'__version__\s*=\s*"([^"]+)"', (src / "pivot_app" / "__init__.py").read_text(encoding="utf-8")).group(1)
+    shutil.rmtree(APP_DIR, ignore_errors=True)
+    shutil.copytree(src / "pivot_app", APP_DIR)
+    for f in src.iterdir():
+        if f.is_file():
+            shutil.copy2(f, ROOT / f.name)
+    return {"version": ver, "from": src.name}
+
+
+def restart_command(port: int):
+    exe = sys.executable
+    if exe.lower().endswith("python.exe") and Path(exe[:-10] + "pythonw.exe").exists():
+        exe = exe[:-10] + "pythonw.exe"
+    return [exe, str(ROOT / "run_app.py"), "--restart", "--port", str(port)]

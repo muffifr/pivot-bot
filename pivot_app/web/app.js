@@ -1,0 +1,411 @@
+/* Pivot Bot control panel. Plain JavaScript, no build step.
+   Add a tab from anywhere:  App.addTab({id:'x', title:'My tab', render(el){...}, onShow(){...}})  */
+(() => {
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k.startsWith('on')) e[k] = v;
+    else if (k === 'class') e.className = v;
+    else if (k === 'value' || k === 'checked' || k === 'disabled' || k === 'selected') e[k] = v;
+    else if (v !== false && v != null) e.setAttribute(k, v === true ? '' : v);
+  }
+  kids.flat().forEach(c => e.append(c instanceof Node ? c : document.createTextNode(c ?? '')));
+  return e;
+}
+const OPS = [['decanting','Decanting'],['mixing','Mixing'],['filling','Filling'],['dehydration','Dehydration'],
+  ['drying_mesh','Drying (Mesh)'],['syrup_cleaning','Syrup Cleaning'],['sheet_cling','Sheet Cling'],
+  ['cutting','Cutting'],['air_drying','Air Drying']];
+const DEFAULT_PROCS = OPS.map(([key, name]) => ({ key, name, optional: ['drying_mesh', 'syrup_cleaning', 'sheet_cling'].includes(key), machine: '' }));
+const procs = () => App.config.processes;
+const slug = s => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+const ICONS = {
+  flow: '<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="9" y="15" width="6" height="6" rx="1"/><path d="M9 6h6M6 9v3a3 3 0 0 0 3 3M18 9v3a3 3 0 0 1-3 3"/>',
+  rules: '<rect x="1" y="5" width="22" height="14" rx="7"/><circle cx="16" cy="12" r="3"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
+  updates: '<polyline points="8 17 12 21 16 17"/><line x1="12" y1="12" x2="12" y2="21"/><path d="M20.88 18.09A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.29"/>',
+  new: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/>',
+  run: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
+  templates: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  history: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  settings: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
+  sun: '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.2" y1="4.2" x2="5.6" y2="5.6"/><line x1="18.4" y1="18.4" x2="19.8" y2="19.8"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.2" y1="19.8" x2="5.6" y2="18.4"/><line x1="18.4" y1="5.6" x2="19.8" y2="4.2"/>',
+  moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+  power: '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>',
+  ok: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>',
+  warn: '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+  bad: '<circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>',
+  idle: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
+  inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+};
+function svg(name) {
+  const w = document.createElement('span');
+  w.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + (ICONS[name] || ICONS.file) + '</svg>';
+  return w.firstChild;
+}
+
+const App = {
+  token: window.PIVOT_TOKEN, state: {}, handlers: {}, tabs: {}, OPS, logLines: [], plan: null, config: { processes: DEFAULT_PROCS, rules: [] },
+  async api(path, body) {
+    const o = { headers: { 'X-Token': this.token } };
+    if (body !== undefined) { o.method = 'POST'; o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
+    const r = await fetch(path, o);
+    return r.json();
+  },
+  on(t, fn) { (this.handlers[t] ||= []).push(fn); },
+  emit(t, ev) { (this.handlers[t] || []).forEach(f => f(ev)); (this.handlers['*'] || []).forEach(f => f(ev)); },
+  toast(msg, ms = 2800) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), ms); },
+  confirm(title, text, ok = 'Yes', danger = false) {
+    return new Promise(res => {
+      const done = v => { bg.remove(); res(v); };
+      const bg = h('div', { class: 'modal-bg top' }, h('div', { class: 'modal' }, h('h3', {}, title), h('pre', {}, text),
+        h('div', { class: 'choices inline' }, h('button', { class: 'btn', onclick: () => done(false) }, 'Cancel'),
+          h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), onclick: () => done(true) }, ok))));
+      document.body.append(bg);
+    });
+  },
+  mode() { return $('input[name=mode]:checked').value; },
+  addTab({ id, title, render, onShow, icon, after }) {
+    const btn = h('button', { onclick: () => App.show(id) }, svg(icon || id), h('span', {}, title));
+    const view = h('section', { class: 'view', id: 'view-' + id });
+    if (after && this.tabs[after]) this.tabs[after].btn.after(btn); else $('#tabs').append(btn);
+    $('#views').append(view);
+    this.tabs[id] = { btn, view, onShow, title };
+    render(view);
+  },
+  show(id) {
+    for (const [k, t] of Object.entries(this.tabs)) { t.btn.classList.toggle('active', k === id); t.view.classList.toggle('active', k === id); }
+    $('#page-title').textContent = this.tabs[id].title; document.title = 'Pivot Bot - ' + this.tabs[id].title;
+    this.tabs[id].onShow && this.tabs[id].onShow();
+  },
+};
+window.App = App;
+App.h = h; App.svg = svg; App.$ = $; App.$$ = $$; App.OPS = OPS; App.procs = procs; App.slug = slug;
+
+/* ---------- header ---------- */
+function updateHeader() {
+  const s = App.state, waiting = !!s.pending_ask;
+  $('#pill-browser').textContent = s.browser ? 'Browser: ready' : (s.worker ? 'Browser: starting...' : 'Browser: not open');
+  $('#dot-browser').className = 'dot ' + (s.browser ? 'on' : s.worker ? 'busy' : '');
+  $('#pill-job').textContent = waiting ? 'Waiting for you' : (s.job === 'running' ? 'Running' : 'Idle');
+  $('#dot-job').className = 'dot ' + (waiting ? 'bad' : s.job === 'running' ? 'busy' : '');
+  $('#btn-stop').disabled = s.job !== 'running';
+  $('#btn-force').disabled = !s.worker;
+  $('#btn-open').textContent = s.browser ? 'Pivot browser is open' : 'Open Pivot browser';
+  App.emit('state', s);
+}
+$('#btn-open').onclick = async () => { const r = await App.api('/api/open_browser', {}); if (r.ok === false) App.toast(r.error); else App.toast('Opening the Pivot browser...'); };
+$('#btn-stop').onclick = () => App.api('/api/stop', {});
+$('#btn-force').onclick = async () => {
+  if (!(await App.confirm('Force stop?', 'This kills the bot and closes its browser immediately.\nA work order may be left half-entered (you can open it and use Resume).', 'Force stop', true))) return;
+  await App.api('/api/force_stop', {});
+};
+async function quitApp() {
+  if (!(await App.confirm('Quit Pivot Bot?', 'This stops the bot and closes its browser.' + (App.state.job === 'running' ? '\n\nA run is in progress and will be stopped.' : ''), 'Quit', true))) return;
+  await App.api('/api/shutdown', {});
+  document.body.innerHTML = '<p style="padding:60px;font:17px system-ui;text-align:center">Pivot Bot has quit. You can close this window.</p>';
+}
+$('#btn-quit').append(svg('power')); $('#btn-quit').onclick = quitApp;
+const setTheme = t => { document.documentElement.dataset.theme = t; localStorage.setItem('pivot_theme', t); const b = $('#btn-theme'); b.replaceChildren(svg(t === 'dark' ? 'sun' : 'moon')); };
+$('#btn-theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+setTheme(document.documentElement.dataset.theme);
+window.addEventListener('beforeunload', e => { if (App.state.job === 'running') { e.preventDefault(); e.returnValue = ''; } });
+$$('input[name=mode]').forEach(r => r.onchange = () => localStorage.setItem('pivot_mode', App.mode()));
+
+/* ---------- live events ---------- */
+function connect() {
+  const es = new EventSource('/api/events?token=' + encodeURIComponent(App.token));
+  let lostAt = null, tick = null;
+  es.onopen = () => { lostAt = null; clearInterval(tick); $('#conn').classList.add('hidden'); App.emit('reset', {}); };
+  es.onerror = () => {
+    if (!lostAt) lostAt = Date.now();
+    clearInterval(tick);
+    tick = setInterval(() => { const c = $('#conn'); c.classList.remove('hidden'); c.textContent = Date.now() - lostAt > 10000 ? 'The Pivot Bot app has been closed. Start it again to continue (you can close this window).' : 'Connection to the app was lost. Reconnecting...'; }, 1000);
+  };
+  es.onmessage = m => {
+    const ev = JSON.parse(m.data);
+    if (ev.type === 'worker') { App.state.worker = !!ev.ready; if (!ev.ready) { App.state.browser = false; App.state.job = 'idle'; App.state.pending_ask = null; } }
+    if (ev.type === 'browser') App.state.browser = !!ev.ready;
+    if (ev.type === 'job') { App.state.job = ev.state === 'running' ? 'running' : 'idle'; if (ev.state !== 'running') App.state.pending_ask = null; }
+    if (ev.type === 'ask') { App.state.pending_ask = ev; showAsk(ev); }
+    if (ev.type === 'ask_closed') { App.state.pending_ask = null; closeAsk(ev.id); }
+    updateHeader();
+    App.emit(ev.type, ev);
+  };
+}
+
+/* ---------- questions from the bot ---------- */
+function closeAsk(id) { $$('.modal-bg').forEach(m => { if (id == null || m.dataset.id == id) m.remove(); }); }
+function showAsk(ev) {
+  closeAsk(ev.id);
+  const answer = async v => { closeAsk(ev.id); App.state.pending_ask = null; updateHeader(); await App.api('/api/answer', { id: ev.id, value: v }); };
+  const titles = { confirm: 'Please confirm', manual: 'Your action is needed', choice: 'Choose one', text: 'Your input is needed' };
+  const long = ev.kind === 'choice';
+  const btns = (ev.choices || []).map(([v, l], i) => h('button', { class: 'btn' + (i === 0 && ev.kind !== 'choice' ? ' primary' : (v === 'q' || v === 'no' ? '' : '')), onclick: () => answer(v) },
+    ev.kind === 'choice' && v !== 'q' ? `${v})  ${l}` : l));
+  const kids = [h('h3', {}, titles[ev.kind] || 'Question'), h('pre', {}, ev.text)];
+  let box;
+  if (ev.allow_text) { box = h('input', { type: 'text', placeholder: 'Type it here, e.g. MC-06' }); kids.push(h('div', { class: 'field' }, box, h('button', { class: 'btn primary', onclick: () => box.value.trim() && answer(box.value.trim()) }, 'Use this')) ); }
+  kids.push(h('div', { class: 'choices' + (long ? '' : ' inline') }, btns));
+  document.body.append(h('div', { class: 'modal-bg', 'data-id': ev.id }, h('div', { class: 'modal' }, kids)));
+  if (box) box.focus();
+}
+
+/* ---------- tab: New work order ---------- */
+const defaultUI = () => ({ item: '', bom: '', date: '', qty: '', weights: [{ name: '', w: '' }], pury: '', trays: '', diff: '', diffOther: '',
+  outputs: [{ k: 'cutting', v: '' }, { k: 'air_drying', v: '' }], optional: [], machines: [] });
+let UI = Object.assign(defaultUI(), JSON.parse(localStorage.getItem('pivot_ui') || '{}'));
+let planTimer = null;
+
+function toRaw(ui) {
+  const named = ui.weights.some(r => r.name.trim());
+  const hw = named
+    ? ui.weights.filter(r => r.name.trim() || r.w.trim()).map(r => r.name.trim() ? r.name.trim().replace(/\s+/g, '_') + '=' + r.w.trim() : r.w.trim()).join(' ')
+    : ui.weights.map(r => r.w.trim()).filter(Boolean).join(', ');
+  const pairs = rows => Object.fromEntries(rows.filter(r => r.k && r.v.trim()).map(r => [r.k, r.v.trim()]));
+  return { production_item: ui.item, bom: ui.bom, date: ui.date, quantity: ui.qty,
+    sheet: { homogenizer_weights: hw, total_pury: ui.pury, total_trays: ui.trays, difference: ui.diff === 'other' ? ui.diffOther : ui.diff },
+    outputs: pairs(ui.outputs), run_optional: ui.optional, machines: pairs(ui.machines) };
+}
+function isoDate(s) {
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/);
+  if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  const d = new Date(s); return isNaN(d) ? '' : d.toISOString().slice(0, 10);
+}
+function fromEngine(d) {
+  const ui = defaultUI(); const sh = d.sheet || {};
+  ui.item = d.production_item || ''; ui.bom = d.bom || ''; ui.date = isoDate(d.date || ''); ui.qty = d.quantity || '';
+  const hw = sh.homogenizer_weights;
+  ui.weights = Array.isArray(hw) ? [{ name: '', w: hw.join(', ') }] : (hw && typeof hw === 'object') ? Object.entries(hw).map(([n, w]) => ({ name: n, w: w.join(', ') })) : [{ name: '', w: '' }];
+  ui.pury = sh.total_pury || ''; ui.trays = sh.total_trays || '';
+  const df = (sh.difference || '').toString();
+  ui.diff = !df ? '' : /^(no|nil|none)$/i.test(df) ? 'No' : 'other'; ui.diffOther = ui.diff === 'other' ? df : '';
+  const fmtv = v => typeof v === 'object' ? Object.entries(v).map(([a, b]) => a + '=' + b).join(', ') : String(v);
+  const outs = Object.entries(d.outputs || {}).map(([k, v]) => ({ k, v: fmtv(v) }));
+  for (const k of ['cutting', 'air_drying']) if (!outs.find(o => o.k === k)) outs.push({ k, v: '' });
+  ui.outputs = outs; ui.optional = d.run_optional || [];
+  ui.machines = Object.entries(d.machines || {}).map(([k, v]) => ({ k, v }));
+  return ui;
+}
+
+function renderNew(view) {
+  const save = () => { localStorage.setItem('pivot_ui', JSON.stringify(UI)); clearTimeout(planTimer); planTimer = setTimeout(checkPlan, 450); };
+  const field = (label, key, attrs = {}, hint) => {
+    const i = h('input', Object.assign({ type: 'text', value: UI[key] }, attrs));
+    i.oninput = () => { UI[key] = i.value; save(); };
+    return h('label', { class: 'field' }, h('span', {}, label), i, hint ? h('div', { class: 'hint' }, hint) : '');
+  };
+  const rowsEditor = (arr, spec) => {
+    const box = h('div', { class: 'rows' });
+    const draw = () => {
+      box.innerHTML = '';
+      arr().forEach((r, idx) => {
+        const a = spec.opSelect
+          ? h('select', {}, [...procs().map(p => h('option', { value: p.key, selected: r.k === p.key }, p.name)), ...(procs().some(p => p.key === r.k) ? [] : [h('option', { value: r.k, selected: true }, r.k + ' (not in your process list)')])])
+          : h('input', { type: 'text', placeholder: spec.ph1, value: r.name });
+        if (spec.opSelect) a.onchange = () => { r.k = a.value; save(); }; else a.oninput = () => { r.name = a.value; save(); };
+        const b = h('input', { type: 'text', placeholder: spec.ph2, value: spec.opSelect ? r.v : r.w });
+        b.oninput = () => { if (spec.opSelect) r.v = b.value; else r.w = b.value; save(); };
+        box.append(h('div', { class: 'row' }, a, b, h('button', { title: 'Remove', onclick: () => { arr().splice(idx, 1); if (!arr().length && spec.keepOne) arr().push(spec.blank()); draw(); save(); } }, '×')));
+      });
+      box.append(h('button', { class: 'btn small', onclick: () => { arr().push(spec.blank()); draw(); save(); } }, spec.add));
+    };
+    draw(); return box;
+  };
+  const diffSel = h('select', {}, [['', '(not given)'], ['No', 'No'], ['other', 'A number / other...']].map(([v, l]) => h('option', { value: v, selected: UI.diff === v }, l)));
+  const diffOther = h('input', { type: 'text', placeholder: 'the number written there', value: UI.diffOther, style: UI.diff === 'other' ? '' : 'display:none;margin-top:6px' });
+  diffSel.onchange = () => { UI.diff = diffSel.value; diffOther.style.display = UI.diff === 'other' ? '' : 'none'; save(); };
+  diffOther.oninput = () => { UI.diffOther = diffOther.value; save(); };
+  const dateIn = h('input', { type: 'date', value: UI.date });
+  dateIn.oninput = () => { UI.date = dateIn.value; save(); };
+  const checks = h('div', { class: 'checks' }, procs().filter(p => p.optional).map(p => { const k = p.key;
+    const c = h('input', { type: 'checkbox', checked: UI.optional.includes(k) });
+    c.onchange = () => { UI.optional = c.checked ? [...new Set([...UI.optional, k])] : UI.optional.filter(x => x !== k); save(); };
+    return h('label', {}, c, p.name);
+  }));
+  const tplName = h('input', { type: 'text', placeholder: 'Template name, e.g. Mango Chaunsa' });
+  const fileIn = h('input', { type: 'file', accept: '.txt,.text', style: 'display:none' });
+  fileIn.onchange = async () => {
+    const f = fileIn.files[0]; if (!f) return;
+    const r = await App.api('/api/import_text', { text: await f.text() });
+    if (!r.ok) return App.toast('Import problem: ' + r.error, 6000);
+    UI = fromEngine(r.data); localStorage.setItem('pivot_ui', JSON.stringify(UI)); view.innerHTML = ''; renderNew(view); checkPlan(); App.toast('Imported ' + f.name); fileIn.value = '';
+  };
+  const left = h('div', {},
+    h('div', { class: 'card' }, h('h3', {}, 'Work order'),
+      field('Production item', 'item', { placeholder: 'e.g. SFG037 (code or full name)' }),
+      field('BOM', 'bom', { placeholder: 'blank = choose from Pivot\'s BOM list' }, 'Blank: if Pivot offers several BOMs the bot shows a numbered list to choose from (Ask mode). Auto mode keeps Pivot\'s default.'),
+      h('div', { class: 'two' },
+        h('label', { class: 'field' }, h('span', {}, 'Document date'), h('div', { style: 'display:flex;gap:6px' }, dateIn, h('button', { class: 'btn small', onclick: () => { UI.date = new Date().toISOString().slice(0, 10); dateIn.value = UI.date; save(); } }, 'Today'))),
+        field('Planned quantity', 'qty', { type: 'number', placeholder: 'blank = scaled by drums' }, 'Blank: the BOM quantity is scaled by drums entered / drums the BOM is for.'))),
+    h('div', { class: 'card' }, h('h3', {}, 'Numbers from the paper sheet', h('small', {}, 'Ignore the Drum Details box')),
+      h('div', { class: 'field' }, h('span', {}, 'Homogenizer weights (top-right box, pulp row)'),
+        rowsEditor(() => UI.weights, { ph1: 'Item (only if several, e.g. Plum Pulp)', ph2: 'weights, e.g. 179.98, 180.23', add: '+ Add another item', blank: () => ({ name: '', w: '' }), keepOne: true }),
+        h('div', { class: 'hint' }, 'One item: leave the name empty. Several items: one row each. Each becomes its own Decanting output (sum, capped at 200 per drum).')),
+      h('div', { class: 'three' }, field('Total pury', 'pury', { placeholder: 'one number' }), field('Total trays', 'trays', { placeholder: 'e.g. 846' }),
+        h('label', { class: 'field' }, h('span', {}, 'Difference (After Flipping)'), diffSel, diffOther))),
+    h('div', { class: 'card' }, h('h3', {}, 'Outputs you give yourself', h('small', {}, 'beats the sheet rules')),
+      rowsEditor(() => UI.outputs, { opSelect: true, ph2: '500   or   Item=400, Item2=90', add: '+ Add an output', blank: () => ({ k: 'decanting', v: '' }) }),
+      h('div', { class: 'hint' }, 'Cutting and Air Drying always come from you. If a step makes several items, write Item=number pairs.')),
+    h('div', { class: 'card' }, h('h3', {}, 'Optional steps to run', h('small', {}, 'unticked = skipped')), checks, h('div', { class: 'hint' }, 'For a ticked step also add its output above.')),
+    h('div', { class: 'card' }, h('h3', {}, 'Machines', h('small', {}, 'optional')),
+      rowsEditor(() => UI.machines, { opSelect: true, ph2: 'MC-05, 5, or mixer 2', add: '+ Choose a machine for a step', blank: () => ({ k: 'mixing', v: '' }) }),
+      h('div', { class: 'hint' }, 'Without a choice the bot picks a free machine of the right type and tries the next one if refused.')),
+    h('div', { class: 'card' }, h('h3', {}, 'Templates and files'),
+      h('div', { style: 'display:flex;gap:6px;margin-bottom:8px' }, tplName, h('button', { class: 'btn', onclick: async () => { if (!tplName.value.trim()) return App.toast('Give the template a name'); const r = await App.api('/api/templates/save', { name: tplName.value, data: { ui: UI } }); App.toast('Saved template ' + r.name); App.emit('templates', {}); } }, 'Save as template')),
+      h('div', { style: 'display:flex;gap:6px' },
+        h('button', { class: 'btn', onclick: () => fileIn.click() }, 'Import text file...'),
+        h('button', { class: 'btn', onclick: async () => { const r = await App.api('/api/export_text', { data: toRaw(UI) }); if (!r.ok) return App.toast(r.error, 5000); const a = h('a', { href: URL.createObjectURL(new Blob([r.text])), download: 'work_order.txt' }); a.click(); } }, 'Export as text file'),
+        h('button', { class: 'btn', onclick: () => { UI = defaultUI(); localStorage.setItem('pivot_ui', JSON.stringify(UI)); view.innerHTML = ''; renderNew(view); checkPlan(); } }, 'Clear form')), fileIn));
+  const startBtn = h('button', { class: 'btn primary', id: 'btn-start', onclick: () => go('new') }, 'Start new work order');
+  const resumeBtn = h('button', { class: 'btn', id: 'btn-resume', onclick: () => go('resume') }, 'Resume open work order');
+  const right = h('div', { class: 'preview' }, h('div', { class: 'card' }, h('h3', {}, 'Plan', h('small', {}, 'what the bot will do')), h('div', { id: 'plan-box' }, 'Fill in the form...'),
+    h('div', { style: 'display:flex;gap:8px;margin-top:12px;flex-wrap:wrap' }, startBtn, resumeBtn),
+    h('div', { class: 'hint' }, 'New: create a blank work order in the Pivot browser first and leave it open. Resume: open the released work order first.')));
+  view.append(h('div', { class: 'grid' }, left, right));
+  if (!renderNew.bound) { App.on('state', gate); renderNew.bound = true; } gate();
+}
+function gate() {
+  const ok = App.plan && App.plan.ok && App.state.browser && App.state.job !== 'running';
+  const a = $('#btn-start'), b = $('#btn-resume'); if (a) { a.disabled = !ok; b.disabled = !ok; a.title = ok ? '' : 'Needs a valid plan and the Pivot browser open'; }
+}
+async function checkPlan() {
+  const box = $('#plan-box'); if (!box) return;
+  const r = await App.api('/api/plan', { data: toRaw(UI) }); App.plan = r; box.innerHTML = '';
+  if (!r.ok) { box.append(h('div', { class: 'err' }, r.error)); gate(); return; }
+  const p = r.plan;
+  box.append(h('div', { class: 'kv' }, h('b', {}, 'Item'), p.item, h('b', {}, 'BOM'), p.bom || 'you choose from Pivot\'s list (Auto: Pivot default)', h('b', {}, 'Date'), p.date, h('b', {}, 'Drums entered'), p.drums ? String(p.drums) : 'unknown (no weights)', h('b', {}, 'Quantity'), p.qty || p.qty_note));
+  const rows = p.ops.map(o => h('tr', {}, h('td', {}, o.code), h('td', {}, o.name),
+    h('td', {}, h('span', { class: 'chip ' + o.action }, o.action === 'nodata' ? 'STOP' : o.action.toUpperCase())),
+    h('td', {}, o.output || '', h('div', { class: 'src' }, o.action === 'run' ? (o.machine ? 'machine ' + o.machine + ' - ' : 'auto machine - ') + o.source : o.source)))); 
+  box.append(h('table', { class: 'plan' }, h('thead', {}, h('tr', {}, ['', 'Step', '', 'Output'].map(x => h('th', {}, x)))), h('tbody', {}, rows)));
+  p.notes.forEach(n => box.append(h('div', { class: 'note' }, n)));
+  p.warnings.forEach(n => box.append(h('div', { class: 'note' }, 'Warning: ' + n)));
+  if (p.ops.some(o => o.bom_rule_pending)) box.append(h('div', { class: 'note' }, "Decanting rule 'not used if the BOM name contains cutting' is checked once the BOM is known."));
+  App.lastPlan = p; App.emit('plan', p); gate();
+}
+async function go(mode) {
+  const r = await App.api('/api/plan', { data: toRaw(UI) });
+  if (!r.ok) return App.toast(r.error, 6000);
+  if (App.mode() === 'ask' && !(await App.confirm(mode === 'new' ? 'Start a new work order?' : 'Resume the open work order?',
+    `${r.plan.item}   -   BOM: ${r.plan.bom || 'you choose'}   -   ${r.plan.date}\nQuantity: ${r.plan.qty || r.plan.qty_note}\n\nThe bot will work in the Pivot browser window.`, mode === 'new' ? 'Start' : 'Resume'))) return;
+  const res = await App.api('/api/run', { mode, auto: App.mode() === 'auto', data: toRaw(UI) });
+  if (res.ok === false) return App.toast(res.error, 6000);
+  App.show('run');
+}
+App.addTab({ id: 'new', title: 'New work order', render: renderNew, onShow: checkPlan });
+
+/* ---------- tab: Live run ---------- */
+function renderRun(view) {
+  const banner = h('div', { id: 'run-banner', class: 'banner idle' }, svg('idle'), h('span', {}, 'No run yet. Set up a work order on the first tab and press Start.'));
+  const bar = h('i'), progress = h('div', { class: 'progress' }, bar), ops = h('div', { class: 'ops', id: 'run-ops' }), log = h('div', { id: 'log' });
+  const setBanner = (cls, text, icon) => { banner.className = 'banner ' + cls; banner.replaceChildren(svg(icon), h('span', {}, text)); };
+  const reportText = () => { const L = App.logLines, a = L.lastIndexOf('=== PIVOT RUN REPORT ==='), b = L.lastIndexOf('=== END REPORT ==='); return (a >= 0 && b > a ? L.slice(a, b + 1) : L.slice(-60)).join('\n'); };
+  view.append(banner, progress, ops,
+    h('div', { class: 'toolbar' },
+      h('button', { class: 'btn', onclick: async () => { await navigator.clipboard.writeText(reportText()); App.toast('Report copied: paste it to Claude'); } }, 'Copy report'),
+      h('button', { class: 'btn', onclick: () => App.api('/api/open_folder', { id: App.state.last_result && App.state.last_result.run_dir ? App.state.last_result.run_dir.split(/[\\/]/).pop() : '' }) }, 'Open run folder'),
+      h('button', { class: 'btn', onclick: () => App.api('/api/probe', {}) }, 'Snapshot screen'),
+      h('button', { class: 'btn', onclick: () => { App.logLines = []; log.innerHTML = ''; } }, 'Clear log')), log);
+  const chips = {}, st = {};
+  const total = () => (App.lastPlan ? App.lastPlan.ops.filter(o => o.action === 'run').length : 7) || 1;
+  const bump = () => { const done = Object.values(st).filter(v => v === 'done').length; bar.style.width = Math.min(100, Math.round(done / total() * 100)) + '%'; };
+  const drawOps = () => { ops.innerHTML = ''; Object.keys(st).forEach(k => delete st[k]); procs().forEach((p, i) => { const c = h('span', { class: 'chip', 'data-code': 'OP-' + String(i).padStart(2, '0') }, p.name); chips[i] = c; ops.append(c); }); bar.style.width = '0%'; };
+  drawOps();
+  const setChip = (i, cls) => { st[i] = cls; if (chips[i]) chips[i].className = 'chip ' + cls; bump(); };
+  App.on('config_loaded', () => { drawOps(); });
+  App.on('reset', () => { App.logLines = []; log.innerHTML = ''; drawOps(); setBanner('idle', 'No run yet. Set up a work order on the first tab and press Start.', 'idle'); });
+  App.on('log', ev => {
+    const line = ev.line ?? ''; App.logLines.push(line);
+    const cls = /^\[[\d:]+\] OK /.test(line) ? 'ok' : /WARNING|!!!/.test(line) ? 'warn' : /unexpected error|STOP:|DATA PROBLEM|FORCE STOP|Stopped because: (?!finished)/.test(line) ? 'err' : /^\s*$/.test(line) ? 'mut' : '';
+    const near = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+    log.append(h('div', { class: cls }, line)); if (near) log.scrollTop = log.scrollHeight;
+    let m;
+    if ((m = line.match(/OK\s+OP-(\d+):completed/))) setChip(+m[1], 'done');
+    else if ((m = line.match(/OK\s+OP-(\d+):skipped/))) setChip(+m[1], 'skip');
+    else if ((m = line.match(/(?:OK\s+|\] )OP-(\d+)(?::(?:setup|start_run|output_entered)|: trying machine)/))) setChip(+m[1], 'active');
+  });
+  App.on('job', ev => {
+    if (ev.state === 'running') { drawOps(); setBanner('stop', 'Running...', 'run'); (App.lastPlan ? App.lastPlan.ops : []).forEach((o, i) => { if (o.action === 'skip') setChip(i, 'skip'); }); }
+    else if (ev.state === 'error') { setBanner('bad', ev.text, 'bad'); App.toast(ev.text, 6000); }
+    else if (ev.state === 'finished') {
+      const stp = ev.stopped || '', fin = /^finished/.test(stp) || !stp;
+      setBanner(fin ? 'ok' : /stopped by you|FORCE/i.test(stp) ? 'stop' : 'bad',
+        (fin ? 'Finished (or no more data). ' : 'Stopped: ' + stp + '. ') + (ev.docno ? 'Work order ' + ev.docno + '. ' : '') + (ev.warnings && ev.warnings.length ? 'Notes: ' + ev.warnings.join(' | ') : ''),
+        fin ? 'ok' : /stopped by you|FORCE/i.test(stp) ? 'warn' : 'bad');
+    }
+  });
+}
+App.addTab({ id: 'run', title: 'Live run', render: renderRun });
+
+/* ---------- tab: Templates ---------- */
+App.addTab({ id: 'templates', title: 'Templates', render(view) {
+  const list = h('div', { class: 'list' }); view.append(h('div', { class: 'card' }, h('h3', {}, 'Saved templates'), list));
+  const draw = async () => {
+    const t = await App.api('/api/templates'); list.innerHTML = '';
+    if (!t.length) list.append(h('div', { class: 'empty' }, svg('inbox'), 'No templates yet. Fill the form and use "Save as template".'));
+    t.forEach(x => list.append(h('div', { class: 'item' }, h('div', { class: 'grow' }, x.name),
+      h('button', { class: 'btn small', onclick: async () => { const r = await App.api('/api/templates/load?name=' + encodeURIComponent(x.name)); if (!r.ok) return; UI = Object.assign(defaultUI(), r.data.ui); localStorage.setItem('pivot_ui', JSON.stringify(UI)); const v = $('#view-new'); v.innerHTML = ''; renderNew(v); checkPlan(); App.show('new'); App.toast('Loaded ' + x.name); } }, 'Load'),
+      h('button', { class: 'btn small', onclick: async () => { if (await App.confirm('Delete template?', x.name, 'Delete', true)) { await App.api('/api/templates/delete', { name: x.name }); draw(); } } }, 'Delete'))));
+  };
+  App.on('templates', draw); App.tabs.templates.onShow = draw;
+} });
+
+/* ---------- tab: History ---------- */
+App.addTab({ id: 'history', title: 'History', render(view) {
+  const list = h('div', { class: 'list' }), logv = h('pre', { class: 'logview', style: 'display:none' });
+  view.append(h('div', { class: 'card' }, h('h3', {}, 'Past runs', h('small', {}, 'each run saves a log and debug files')), h('div', { style: 'margin-bottom:8px' }, h('button', { class: 'btn small', onclick: () => App.api('/api/open_folder', {}) }, 'Open data folder')), list, logv));
+  const draw = async () => {
+    const t = await App.api('/api/runs'); list.innerHTML = '';
+    if (!t.length) list.append(h('div', { class: 'empty' }, svg('inbox'), 'No runs yet.'));
+    t.forEach(x => list.append(h('div', { class: 'item' }, h('div', { class: 'grow' }, x.id, h('small', {}, x.tail + (x.debug_files ? '   (' + x.debug_files + ' debug files)' : ''))),
+      h('button', { class: 'btn small', onclick: async () => { const r = await App.api('/api/runs/log?id=' + encodeURIComponent(x.id)); logv.style.display = ''; logv.textContent = r.text; } }, 'View log'),
+      h('button', { class: 'btn small', onclick: () => App.api('/api/open_folder', { id: x.id }) }, 'Open folder'))));
+  };
+  App.tabs.history.onShow = draw;
+} });
+
+/* ---------- tab: Settings ---------- */
+App.addTab({ id: 'settings', title: 'Settings', render(view) {
+  const card = h('div', { class: 'card', style: 'max-width:640px' }); view.append(card);
+  const draw = async () => {
+    const s = await App.api('/api/settings'); card.innerHTML = '';
+    const f = (label, key, attrs = {}, hint) => { const i = h('input', Object.assign({ type: 'text', value: s[key] }, attrs)); i.oninput = () => s[key] = attrs.type === 'number' ? Number(i.value) : i.value; return h('label', { class: 'field' }, h('span', {}, label), i, hint ? h('div', { class: 'hint' }, hint) : ''); };
+    const ch = h('select', {}, [['', 'Built-in Chromium (default)'], ['chrome', 'Installed Google Chrome'], ['msedge', 'Installed Microsoft Edge']].map(([v, l]) => h('option', { value: v, selected: s.channel === v }, l))); ch.onchange = () => s.channel = ch.value;
+    const dm = h('select', {}, [['ask', 'Ask me'], ['auto', 'Auto']].map(([v, l]) => h('option', { value: v, selected: s.default_mode === v }, l))); dm.onchange = () => s.default_mode = dm.value;
+    const hl = h('input', { type: 'checkbox', checked: !!s.headless }); hl.onchange = () => s.headless = hl.checked;
+    card.append(h('h3', {}, 'Settings', h('small', {}, 'applied the next time the Pivot browser is opened')),
+      f('Pivot address', 'url'), f('Work Orders page address (used by the Calendar)', 'work_orders_url'), f('Receipt and floor location', 'location'),
+      h('label', { class: 'field' }, h('span', {}, 'Browser'), ch), h('label', { class: 'field' }, h('span', {}, 'Mode when the app starts'), dm),
+      h('div', { class: 'two' }, f('Auto mode: wait for materials (minutes)', 'wait_minutes', { type: 'number' }), f('Auto mode: re-check every (seconds)', 'poll_seconds', { type: 'number' })),
+      f('Slow motion (ms, for watching it work)', 'slow', { type: 'number' }),
+      f('Calendar sync: wait for pages to load (seconds)', 'sync_delay', { type: 'number' }, 'Waited after each Pivot page opens or changes. Raise it if Sync reads too early.'),
+      h('label', { class: 'checks' }, hl, 'Hide the Pivot browser window (testing only)'),
+      h('div', { style: 'display:flex;gap:8px;margin-top:12px' },
+        h('button', { class: 'btn primary', onclick: async () => { await App.api('/api/settings', s); App.toast('Settings saved'); } }, 'Save settings'),
+        h('button', { class: 'btn', onclick: quitApp }, 'Quit app')),
+      h('p', { class: 'hint' }, 'Data folder: ' + (App.state.data_dir || '')));
+  };
+  App.tabs.settings.onShow = draw;
+} });
+
+/* ---------- plugins ---------- */
+async function loadPlugins() {
+  const list = await App.api('/api/plugins');
+  for (const p of list) if (p.script) { const s = document.createElement('script'); s.src = `/plugins/${p.name}/${p.script}`; document.body.append(s); }
+}
+
+/* ---------- start ---------- */
+(async () => {
+  App.state = await App.api('/api/state'); $('#ver').textContent = 'v' + (App.state.version || '');
+  const s = await App.api('/api/settings'); const m = localStorage.getItem('pivot_mode') || s.default_mode || 'ask';
+  const r = $(`input[name=mode][value=${m}]`); if (r) r.checked = true;
+  try { App.config = await App.api('/api/config'); App.emit('config_loaded', App.config); } catch (e) {}
+  App.on('config', async () => { App.config = await App.api('/api/config'); const v = $('#view-new'); if (v) { v.innerHTML = ''; renderNew(v); checkPlan(); } App.emit('config_loaded', App.config); });
+  updateHeader(); connect(); await loadPlugins(); { const v = $('#view-new'); v.innerHTML = ''; renderNew(v); } App.show('new');
+})();
+})();

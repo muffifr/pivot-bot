@@ -1,0 +1,40 @@
+# Pivot work order data.
+# Fill in after the colon. Lines starting with # are ignored. Blank = not given.
+
+# ---- The work order -------------------------------------------------
+Production item: SFG037
+# Leave BOM blank to keep Pivot's default (if it has several you will pick from a numbered list).
+BOM: BOM-001-MC-Bites v1 drum
+# Day/month/year, e.g. 18/11/2026 (18-Nov-2026 also works)
+Date: 18/11/2026
+# Leave blank and the bot scales the BOM's quantity by the drums you entered (the number of weights of the FIRST item):
+#   a BOM with "1 drum" in its name is for 1 drum, any other BOM is for 2 drums.
+#   e.g. 2 weights on a 1-drum BOM = BOM qty x 2;  3 weights on a 2-drum BOM = BOM qty / 2 x 3. Exact, no rounding.
+# Type a number here only to override this.
+Quantity:
+
+# ---- Numbers from the paper sheet -----------------------------------
+# Weights in the top-right Homogenizer box, pulp row (RMR - MP 0003). Ignore Drum Details.
+# Several ingredients in the box? Split them by item, e.g.:  Homogenizer weights: Plum_Pulp=179.98, 180.23 Apple_Pulp=90
+Homogenizer weights: 202.4, 198.8, 201.5
+# ONE plain number only. If the sheet has "+30" or a note next to it, you decide and type the final number.
+Total pury: 737.75
+Total trays: 846
+# "No", or the number written under After Flipping Sheets Count
+Difference: No
+
+# ---- Outputs you give yourself --------------------------------------
+# A value here always beats the sheet rules above. Cutting and Air drying are always yours.
+# (You can also add lines like  Decanting: 600   or   Mixing: 700  to override the sheet.)
+# If a step makes several items, write them like:  Decanting: Strawberry Pulp=400, Apple Pulp=90
+Cutting:
+Air drying:
+
+# ---- Extras ---------------------------------------------------------
+# Optional steps to RUN, comma separated: drying mesh, syrup cleaning, sheet cling.
+# Anything not listed is skipped. Give each one an output line, e.g.  Syrup cleaning: 500
+Run optional:
+# Pick a specific machine for a step (otherwise a free one of the right type is used).
+# Write it as MC-02, 2, or part of the name. Remove the # to use a line:
+# Machine decanting: MC-05
+# Machine mixing: MC-02
