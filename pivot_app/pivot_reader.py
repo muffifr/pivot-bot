@@ -92,7 +92,43 @@ def next_button(page):
     return None
 
 
+def total_count(page):
+    """The 'of 81' number under the table ('1-25 of 81'), else None."""
+    try:
+        m = re.search(r"\d+\s*[-–]\s*\d+\s+of\s+(\d+)", page.inner_text("body"))
+        return int(m.group(1)) if m else None
+    except Exception:
+        return None
+
+
+def show_all_rows(page, log):
+    """Set 'Items per page' to All so the whole list is on one page. Returns True if it worked."""
+    try:
+        box = page.get_by_role("combobox", name=re.compile(r"items per page", re.I)).first
+        if not box.count() or not box.is_visible():
+            return False
+        before = len((find_list_table(page) or ({"rows": []},))[0]["rows"])
+        box.click()
+        opt = page.locator("[role=listbox] [role=option]:visible").filter(has_text=re.compile(r"^\s*All\s*$", re.I))
+        if not E.until(lambda: opt.count() > 0, 5):
+            page.keyboard.press("Escape")
+            return False
+        opt.first.click()
+        total = total_count(page)
+        E.until(lambda: len((find_list_table(page) or ({"rows": []},))[0]["rows"]) > before
+                or (total is not None and before >= total), max(LOAD_DELAY, 1) + 25)
+        settle(page, 0.3)
+        log("showing all rows on one page")
+        return True
+    except Exception:
+        return False
+
+
 def read_list(page, log, max_pages=300):
+    """All rows of the Work Orders list. Returns (rows, cols, total) - total is Pivot's own count or None."""
+    total = total_count(page)
+    if total and total > len(find_list_table(page)[0]["rows"]):
+        show_all_rows(page, log)
     rows, seen_sig, cols = [], set(), None
     for pageno in range(1, max_pages + 1):
         E.check_stop()
@@ -107,13 +143,19 @@ def read_list(page, log, max_pages=300):
         for r in t["rows"]:
             if len(r) > max(cols.values()):
                 rows.append({k: r[i] for k, i in cols.items()})
-        log(f"read page {pageno}: {len(t['rows'])} rows (total {len(rows)})")
+        log(f"read page {pageno}: {len(t['rows'])} rows (total {len(rows)}{f' of {total}' if total else ''})")
+        if total and len(rows) >= total:
+            break
         nb = next_button(page)
         if nb is None or not nb.is_enabled() or nb.get_attribute("disabled") is not None:
             break
         nb.click()
-        E.nap(max(0.7, LOAD_DELAY * 0.4))
-    return rows, cols
+        # wait for the NEXT page to really arrive (Pivot loads it from the server; a fixed pause was too short)
+        changed = lambda: (lambda f: f and tuple(tuple(r) for r in f[0]["rows"][:3]) != sig)(find_list_table(page))
+        if not E.until(changed, max(LOAD_DELAY, 1) + 30):
+            raise ReaderError(f"Page {pageno + 1} of the Work Orders list did not load (read {len(rows)} rows so far).")
+        settle(page, 0.2)
+    return rows, cols, total
 
 
 def to_records(raw_rows):
