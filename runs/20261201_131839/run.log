@@ -1,0 +1,25 @@
+[13:18:39] New BOM for Mango from base 'BOM-001-A-Bites', code BOM-001-M-Bites
+[13:18:39] opening Bills of material: http://127.0.0.1:9944/production/boms/
+[13:18:40] OK   BOM list open
+[13:18:41] base BOM: BOM-001-A-Bites  |  APPLE BITES  |  SFG134 — Leather Bites - Apple
+[13:18:41] replacing flavour 'Apple' with 'Mango'
+[13:18:43] OK   duplicated (copy form open, code BOM-001-A-Bites-COPY)
+[13:18:45] production item: SFG234 — Leather Bites - Mango
+[13:18:45] OK   header code BOM-001-M-Bites, name MANGO BITES, active
+[13:18:54] OK   swap line 1 RM144 — Apple Puree Aseptic - Drum -> RM090 — Mango Puree Drum
+[13:18:57] OK   swap line 2 SFG120 — Apple Pulp -> SFG220 — Mango Pulp
+[13:18:59] OK   swap line 3 SFG120 — Apple Pulp -> SFG220 — Mango Pulp
+[13:19:01] OK   swap line 8 SFG131 — Recipe Mix - Apple -> SFG231 — Recipe Mix - Mango
+[13:19:02] (auto-confirmed) Save the new BOM?
+Code BOM-001-M-Bites
+Name MANGO BITES
+Item Leather Bites - Mango
+Active: yes
+Swapped:
+  RM144 — Apple Puree Aseptic - Drum -> RM090 — Mango Puree Drum
+  SFG120 — Apple Pulp -> SFG220 — Mango Pulp
+  SFG120 — Apple Pulp -> SFG220 — Mango Pulp
+  SFG131 — Recipe Mix - Apple -> SFG231 — Recipe Mix - Mango
+[13:19:03] OK   saved BOM BOM-001-M-Bites
+[13:19:08] OK   update cost
+[13:19:08] Stopped because: finished: BOM BOM-001-M-Bites saved

@@ -53,6 +53,13 @@ class BomError(Exception):
 
 # ----------------------------------------------------------------------------- names and flavours
 
+def strip_label(text: str, label: str) -> str:
+    """Box text 'Item SFG134 — Leather Bites - Apple' or '... Apple Item' -> without the label word."""
+    t = E.norm(text)
+    t = re.sub(rf"^{re.escape(label)}\b\s*", "", t, flags=re.I)
+    return re.sub(rf"\s*\b{re.escape(label)}$", "", t, flags=re.I).strip()
+
+
 def comp_name(text: str) -> str:
     """'SFG120 — Apple Pulp' -> 'Apple Pulp'."""
     parts = re.split(r"\s+[—–]\s+", text or "", maxsplit=1)
@@ -350,8 +357,9 @@ def make_bom(page, args, req, auto, io=None):
         old_name = re.sub(r"\s*\(copy\)\s*$", "", name_box.input_value(), flags=re.I).strip()
         new_name = swap(old_name, old_fl, new_fl)
         item_box = page.get_by_label("Item", exact=True).first
-        old_item = item_box.input_value() or E.norm(item_box.locator("xpath=ancestor::div[contains(@class,'v-input')][1]").inner_text())
-        old_item = re.sub(r"^\s*Item\s*", "", old_item).strip() or base["item"]
+        # the BOM list's Item column is clean; the form box text also holds its label "Item"
+        old_item = base["item"] or strip_label(item_box.input_value() or E.norm(
+            item_box.locator("xpath=ancestor::div[contains(@class,'v-input')][1]").inner_text()), "Item")
         want_item = swap(comp_name(old_item), old_fl, new_fl)
         if comp_name(old_item).lower() != want_item.lower():
             got = choose_item(page, run, item_box, want_item, new_fl, f"Production item ({comp_name(old_item)} -> {want_item})")
