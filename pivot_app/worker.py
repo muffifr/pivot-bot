@@ -100,7 +100,8 @@ def make_args(settings: dict):
         wait_minutes=float(s.get("wait_minutes") or 60), poll_seconds=float(s.get("poll_seconds") or 60),
         yes=False, location=s.get("location") or E.LOCATION,
         work_orders_url=s.get("work_orders_url") or E.DEFAULT_WO_URL,
-        sync_delay=float(s.get("sync_delay") if s.get("sync_delay") not in (None, "") else 5))
+        sync_delay=float(s.get("sync_delay") if s.get("sync_delay") not in (None, "") else 5),
+        items_url=s.get("items_url") or "https://pivot-erp.com/items")
 
 
 def reader():
@@ -293,6 +294,23 @@ def sync_details(msg):
                 page.close()
         except Exception:
             pass
+
+
+@command("create_items")
+def create_items(msg):
+    """Create items in Pivot from an item template (Items tab)."""
+    from . import items as I
+    if not browser_alive():
+        send(type="job", state="error", text="The Pivot browser is not open. Click 'Open Pivot browser' first.")
+        return
+    args = make_args(msg.get("settings"))
+    auto = bool(msg.get("auto"))
+    args.yes = auto
+    E.STOP.clear()
+    send(type="job", state="running", mode="items", auto=auto)
+    run = I.create_items(E.live_page(STATE["ctx"]), args, msg.get("items") or [], auto, io=JsonIO())
+    send(type="job", state="finished", mode="items", run_dir=str(run.dir), stopped=run.stopped, docno="",
+         warnings=run.warnings, results=run.results)
 
 
 @command("read_processes")

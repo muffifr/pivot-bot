@@ -21,6 +21,7 @@ const DEFAULT_PROCS = OPS.map(([key, name]) => ({ key, name, optional: ['drying_
 const procs = () => App.config.processes;
 const slug = s => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 const ICONS = {
+  items: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
   flow: '<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="9" y="15" width="6" height="6" rx="1"/><path d="M9 6h6M6 9v3a3 3 0 0 0 3 3M18 9v3a3 3 0 0 1-3 3"/>',
   rules: '<rect x="1" y="5" width="22" height="14" rx="7"/><circle cx="16" cy="12" r="3"/>',
   calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
@@ -358,6 +359,11 @@ function renderRun(view) {
     else if ((m = line.match(/(?:OK\s+|\] )OP-(\d+)(?::(?:setup|start_run|output_entered)|: trying machine)/))) setChip(+m[1], 'active');
   });
   App.on('job', ev => {
+    if (ev.mode === 'items') {                       // Items tab job: no work order steps to show
+      if (ev.state === 'running') { ops.innerHTML = ''; bar.style.width = '0%'; setBanner('stop', 'Creating items...', 'run'); }
+      else if (ev.state === 'finished') { const stp = ev.stopped || '', fin = /^finished/.test(stp); setBanner(fin ? 'ok' : /stopped by you/i.test(stp) ? 'stop' : 'bad', (fin ? 'Items: ' : 'Items stopped: ') + stp, fin ? 'ok' : 'bad'); }
+      return;
+    }
     if (ev.state === 'running') { drawOps(); setBanner('stop', 'Running...', 'run'); (App.lastPlan ? App.lastPlan.ops : []).forEach((o, i) => { if (o.action === 'skip') setChip(i, 'skip'); }); }
     else if (ev.state === 'error') { setBanner('bad', ev.text, 'bad'); App.toast(ev.text, 6000); }
     else if (ev.state === 'finished') {
@@ -407,7 +413,7 @@ App.addTab({ id: 'settings', title: 'Settings', render(view) {
     const dm = h('select', {}, [['ask', 'Ask me'], ['auto', 'Auto']].map(([v, l]) => h('option', { value: v, selected: s.default_mode === v }, l))); dm.onchange = () => s.default_mode = dm.value;
     const hl = h('input', { type: 'checkbox', checked: !!s.headless }); hl.onchange = () => s.headless = hl.checked;
     card.append(h('h3', {}, 'Settings', h('small', {}, 'applied the next time the Pivot browser is opened')),
-      f('Pivot address', 'url'), f('Work Orders page address (used by the Calendar)', 'work_orders_url'), f('Receipt and floor location', 'location'),
+      f('Pivot address', 'url'), f('Work Orders page address (used by the Calendar)', 'work_orders_url'), f('Items page address (used by the Items tab)', 'items_url'), f('Receipt and floor location', 'location'),
       h('label', { class: 'field' }, h('span', {}, 'Browser'), ch), h('label', { class: 'field' }, h('span', {}, 'Mode when the app starts'), dm),
       h('div', { class: 'two' }, f('Auto mode: wait for materials (minutes)', 'wait_minutes', { type: 'number' }), f('Auto mode: re-check every (seconds)', 'poll_seconds', { type: 'number' })),
       f('Slow motion (ms, for watching it work)', 'slow', { type: 'number' }),

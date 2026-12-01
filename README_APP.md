@@ -82,6 +82,15 @@ Doing it by hand instead:
 - **Update from a file** installs a zip you downloaded, with no hosting.
 - Not possible for the packaged `.exe` build (the code is inside the exe): use the Python version for updates.
 
+## Creating items (Items tab)
+Makes items on Pivot's Items page (`/items`, set in Settings) with **Add item**, from an **item template**.
+1. Open the Pivot browser, go to the **Items** tab, pick a template (e.g. **Frupia**) and type the flavour (e.g. `Mango`).
+2. The list shows the names it will make, e.g. `Leather Bites - Mango - Frupia (KGs)`. Press **Start**.
+3. For each item it fills only **Type, Name, Category and Unit**; everything else stays as Pivot sets it.
+   If an item with that name already exists, it asks you: skip, create anyway, or stop. Ask mode also asks before each Save.
+- Templates (name format, type, category, items and their units) are edited on the same tab and saved in
+  `pivot_data/item_templates.json` (kept by updates).
+
 ## Using it
 1. Click **Open Pivot browser** (top right), log into Pivot there (it remembers you).
 2. New: nothing to prepare, the bot opens Pivot's new work order page (/production/workorder/new) itself. Resume: open the released work order first.

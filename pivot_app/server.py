@@ -57,7 +57,7 @@ NOWIN = ({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else 
 DEFAULT_SETTINGS = {
     "url": E.DEFAULT_URL, "work_orders_url": E.DEFAULT_WO_URL, "location": E.LOCATION, "channel": "", "slow": 0,
     "wait_minutes": 60, "poll_seconds": 60, "sync_delay": 5, "default_mode": "ask", "headless": False,
-    "update_url": "", "auto_check": True, "sound_alerts": True,
+    "update_url": "", "auto_check": True, "sound_alerts": True, "items_url": "https://pivot-erp.com/items",
 }
 
 
@@ -388,6 +388,45 @@ def api_run(q, body):
                "settings": load_settings(), "config": {"processes": [{k: p[k] for k in ("name", "optional", "machine")} for p in E.PROCESSES],
                                                        "rules": {k: dict(v) for k, v in E.RULES_CFG.items()}}})
     return {"ok": True}
+
+
+@route("GET", "/api/item_templates")
+def api_item_templates(q, body):
+    from . import items as I
+    return I.load_templates(DATA)
+
+
+@route("POST", "/api/item_templates")
+def api_item_templates_save(q, body):
+    from . import items as I
+    try:
+        return {"ok": True, "templates": I.save_templates(DATA, body.get("templates") or [])}
+    except I.TemplateError as e:
+        return {"ok": False, "error": str(e)}
+
+
+@route("POST", "/api/items/preview")
+def api_items_preview(q, body):
+    from . import items as I
+    try:
+        return {"ok": True, "items": I.plan_items(body.get("template") or {}, body.get("flavour", ""))}
+    except I.TemplateError as e:
+        return {"ok": False, "error": str(e)}
+
+
+@route("POST", "/api/items/run")
+def api_items_run(q, body):
+    from . import items as I
+    if CORE.state["job"] == "running":
+        return {"ok": False, "error": "a job is already running"}
+    if not CORE.alive() or not CORE.state["browser"]:
+        return {"ok": False, "error": "Open the Pivot browser first."}
+    try:
+        its = I.plan_items(body.get("template") or {}, body.get("flavour", ""))
+    except I.TemplateError as e:
+        return {"ok": False, "error": str(e)}
+    CORE.send({"cmd": "create_items", "items": its, "auto": bool(body.get("auto")), "settings": load_settings()})
+    return {"ok": True, "items": its}
 
 
 @route("POST", "/api/answer")

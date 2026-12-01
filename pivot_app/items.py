@@ -1,0 +1,279 @@
+"""Item templates and creating items in Pivot (Items page -> "Add item" dialog).
+
+A template makes a set of items for one flavour, e.g. Frupia + "Mango" ->
+  Dehydrated Leather - Mango - Frupia   (PCs)
+  Leather Bites - Mango - Frupia        (KGs) ...
+Only Type, Name, Category and Unit are filled in; everything else in the dialog is left as Pivot sets it.
+Templates are saved in pivot_data/item_templates.json (kept by updates).
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from . import engine as E
+
+DEFAULT_ITEMS_URL = "https://pivot-erp.com/items"
+
+DEFAULT_TEMPLATES = [{
+    "name": "Frupia",
+    "type": "Semi-Finished Goods",
+    "category": "Production Line",
+    "name_format": "{item} - {flavour} - Frupia",
+    "items": [
+        {"item": "Dehydrated Leather", "unit": "PCs"},
+        {"item": "Leather Bites", "unit": "KGs"},
+        {"item": "Recipe Mix", "unit": "KGs"},
+        {"item": "Tray Filling", "unit": "PCs"},
+        {"item": "Wastage", "unit": "KGs"},
+    ],
+}]
+
+
+class TemplateError(Exception):
+    pass
+
+
+# ----------------------------------------------------------------------------- templates (stored as JSON)
+
+def templates_file(data_dir) -> Path:
+    return Path(data_dir) / "item_templates.json"
+
+
+def load_templates(data_dir) -> list:
+    f = templates_file(data_dir)
+    if f.exists():
+        try:
+            t = json.loads(f.read_text(encoding="utf-8"))
+            if isinstance(t, list):
+                return t
+        except ValueError:
+            pass
+    return [dict(x, items=[dict(i) for i in x["items"]]) for x in DEFAULT_TEMPLATES]
+
+
+def clean_template(t: dict) -> dict:
+    name = str(t.get("name") or "").strip()
+    if not name:
+        raise TemplateError("The template needs a name.")
+    fmt = str(t.get("name_format") or "").strip() or "{item} - {flavour}"
+    if "{item}" not in fmt or "{flavour}" not in fmt:
+        raise TemplateError("The name format must contain {item} and {flavour}, e.g.  {item} - {flavour} - Frupia")
+    items = [{"item": str(i.get("item") or "").strip(), "unit": str(i.get("unit") or "").strip()}
+             for i in (t.get("items") or [])]
+    items = [i for i in items if i["item"]]
+    if not items:
+        raise TemplateError("The template needs at least one item.")
+    missing = [i["item"] for i in items if not i["unit"]]
+    if missing:
+        raise TemplateError("Give a unit for: " + ", ".join(missing))
+    return {"name": name, "type": str(t.get("type") or "").strip(), "category": str(t.get("category") or "").strip(),
+            "name_format": fmt, "items": items}
+
+
+def save_templates(data_dir, templates: list) -> list:
+    clean = [clean_template(t) for t in templates]
+    names = [t["name"].lower() for t in clean]
+    dup = {n for n in names if names.count(n) > 1}
+    if dup:
+        raise TemplateError("Two templates have the same name: " + ", ".join(sorted(dup)))
+    templates_file(data_dir).write_text(json.dumps(clean, indent=2), encoding="utf-8")
+    return clean
+
+
+def nice_flavour(text: str) -> str:
+    """'mango  langra' -> 'Mango Langra' (each word capitalised, rest of the word kept: 'PLUM' stays 'PLUM')."""
+    words = re.sub(r"\s+", " ", str(text or "")).strip().split(" ")
+    return " ".join(w[:1].upper() + w[1:] for w in words if w)
+
+
+def plan_items(template: dict, flavour: str) -> list:
+    """-> [{name, unit, type, category}] for one flavour."""
+    fl = nice_flavour(flavour)
+    if not fl:
+        raise TemplateError("Type the flavour first.")
+    t = clean_template(template)
+    return [{"name": t["name_format"].replace("{item}", i["item"]).replace("{flavour}", fl),
+             "unit": i["unit"], "type": t["type"], "category": t["category"]} for i in t["items"]]
+
+
+# ----------------------------------------------------------------------------- Pivot
+
+def _visible(loc):
+    try:
+        return loc.count() > 0 and loc.first.is_visible()
+    except Exception:
+        return False
+
+
+def add_button(page):
+    return page.get_by_role("button", name=re.compile(r"^\W*(add|new)\s+items?\s*$", re.I)).first
+
+
+def open_items_page(page, run, url):
+    run.log(f"opening the Items page: {url}")
+    page.goto(url)
+    try:
+        page.wait_for_load_state("networkidle", timeout=15000)
+    except Exception:
+        pass
+    for attempt in range(3):
+        if E.until(lambda: _visible(add_button(page)), 30):
+            run.ok("items page open")
+            return
+        if attempt < 2:
+            run.manual(page, "items_page", f"The 'Add item' button did not appear at {url}. If Pivot asks you to "
+                       f"log in, log in, then continue.")
+            page.goto(url)
+    run.stopped = f"the Items page did not show an 'Add item' button ({url})"
+    raise E.Quit()
+
+
+def _search_box(page):
+    for loc in (page.get_by_label(re.compile(r"^\s*search", re.I)), page.get_by_placeholder(re.compile(r"search", re.I))):
+        try:
+            for i in range(loc.count()):
+                if loc.nth(i).is_visible():
+                    return loc.nth(i)
+        except Exception:
+            pass
+    return None
+
+
+def _names_on_screen(page):
+    """Values of the 'Name' column of the visible items table(s)."""
+    out = []
+    for t in page.evaluate(_TABLES_JS):
+        hdr = [h.strip().lower() for h in t["headers"]]
+        if "name" in hdr:
+            i = hdr.index("name")
+            out += [r[i] for r in t["rows"] if len(r) > i]
+    return out
+
+
+_TABLES_JS = """() => [...document.querySelectorAll('table')].filter(t => t.offsetParent !== null).map(t => ({
+  headers: [...t.querySelectorAll('thead th')].map(h => h.innerText.trim()),
+  rows: [...t.querySelectorAll('tbody tr')].map(r => [...r.querySelectorAll('td')].map(c => c.innerText.trim().replace(/\\s+/g, ' ')))
+}))"""
+
+
+def find_existing(page, run, name):
+    """True if an item with exactly this name (any capitals) is in Pivot's Items list. None if it cannot tell."""
+    box = _search_box(page)
+    if box is None:
+        run.log("NOTE: no Search box on the Items page: cannot check for duplicates")
+        return None
+    same = lambda n: re.sub(r"\s+", " ", n).strip().lower() == re.sub(r"\s+", " ", name).strip().lower()
+    box.fill("")
+    box.press_sequentially(name, delay=10)
+    E.nap(0.8)
+    try:
+        page.wait_for_load_state("networkidle", timeout=8000)
+    except Exception:
+        pass
+    # wait until the table only shows matching rows (or nothing)
+    E.until(lambda: all(name.split(" ")[0].lower() in n.lower() for n in _names_on_screen(page)), 10)
+    E.nap(0.6)
+    hit = any(same(n) for n in _names_on_screen(page))
+    box.fill("")
+    E.nap(0.4)
+    return hit
+
+
+def _pick_in(page, run, dlg, label, target):
+    """Choose `target` in the dropdown `label` inside the dialog (exact match, else the single option containing it)."""
+    field = dlg.get_by_label(label, exact=True).first
+    field.click()
+    try:
+        if field.is_editable(timeout=1000):  # autocomplete: filter by typing; read-only select: just use the list
+            field.fill("", timeout=3000)
+            field.press_sequentially(target, delay=15)
+    except Exception:
+        pass
+    E.until(lambda: E.options(page).count() > 0, 6)
+    E.nap(0.4)
+    opts = E.options(page)
+    texts = [E.norm(opts.nth(i).inner_text()) for i in range(opts.count())]
+    low = target.lower()
+    exact = [i for i, t in enumerate(texts) if t.lower() == low]
+    contains = [i for i, t in enumerate(texts) if low in t.lower()]
+    idx = exact[0] if exact else (contains[0] if len(contains) == 1 else None)
+    if idx is None:
+        run.manual(page, f"pick_{label}", f"Could not choose '{target}' for '{label}'. Options seen: {texts[:15]}. "
+                   f"Select it yourself, then continue.")
+        return
+    opts.nth(idx).click()
+    E.nap(0.5)
+
+
+def create_one(page, run, it):
+    btn = add_button(page)
+    btn.click()
+    dlg = E.dialog(page)
+    dlg.wait_for(state="visible", timeout=15000)
+    E.until(lambda: dlg.get_by_label("Name", exact=True).count() > 0, 10)
+    if it["type"]:
+        _pick_in(page, run, dlg, "Type", it["type"])
+    name_box = dlg.get_by_label("Name", exact=True).first
+    name_box.fill(it["name"])
+    if it["category"]:
+        _pick_in(page, run, dlg, "Category", it["category"])
+    _pick_in(page, run, dlg, "Unit", it["unit"])
+    E.nap(0.3)
+    if name_box.input_value().strip() != it["name"]:      # e.g. changing Type cleared the form
+        name_box.fill(it["name"])
+    run.log(f"filled: {it['name']}  |  type {it['type']}  |  category {it['category']}  |  unit {it['unit']}")
+    if not run.confirm(f"Save item '{it['name']}' ({it['unit']})?"):
+        dlg.get_by_role("button", name=re.compile(r"^\s*cancel\s*$", re.I)).first.click()
+        run.stopped = f"you stopped before saving {it['name']}"
+        raise E.Quit()
+    dlg.get_by_role("button", name=re.compile(r"^\s*save\s*$", re.I)).first.click()
+    closed = E.until(lambda: not dlg.is_visible(), 15)
+    msg = E.toast(page)
+    if msg:
+        run.log(f"message after Save: {msg}")
+    if not closed or re.search(r"error|fail|invalid|required|exists|duplicate|cannot", msg or "", re.I):
+        run.manual(page, "item_save", f"Saving '{it['name']}' did not finish"
+                   + (f" (Pivot says: '{msg}')" if msg else " (the dialog is still open)")
+                   + ". Fix it and save it yourself (or cancel the dialog), then continue.")
+        E.until(lambda: not dlg.is_visible(), 5)
+
+
+def create_items(page, args, items, auto, io=None):
+    """Create the given items one by one. Returns the Run (results: [{name, result}])."""
+    run = E.Run(args, auto, io)
+    url = getattr(args, "items_url", "") or DEFAULT_ITEMS_URL
+    run.log(f"Creating {len(items)} item(s): " + ", ".join(i["name"] for i in items))
+    try:
+        open_items_page(page, run, url)
+        for n, it in enumerate(items, 1):
+            E.check_stop()
+            run.log(f"--- item {n}/{len(items)}: {it['name']}")
+            exists = find_existing(page, run, it["name"])
+            if exists:
+                a = run.io.ask("choice", f"'{it['name']}' already exists in Pivot. What should I do?",
+                               [("skip", "Skip it"), ("create", "Create it anyway"), ("q", "Stop here")])
+                if a == "q":
+                    run.stopped = f"you stopped at {it['name']} (already exists)"
+                    raise E.Quit()
+                if a == "skip":
+                    run.results.append({"name": it["name"], "result": "skipped (already exists)"})
+                    run.ok(f"item:{it['name']}", "skipped: already exists")
+                    continue
+            create_one(page, run, it)
+            run.results.append({"name": it["name"], "result": "created"})
+            run.ok(f"item:{it['name']}", "created")
+        made = sum(r["result"] == "created" for r in run.results)
+        run.stopped = f"finished: {made} created, {len(run.results) - made} skipped"
+    except E.Quit as e:
+        if isinstance(e, E.Stopped) and not run.stopped:
+            run.stopped = "stopped by you (Stop button)"
+    except Exception as e:
+        try:
+            run.debug(page, "items_error")
+        except Exception:
+            pass
+        run.stopped = f"unexpected error: {type(e).__name__}: {e}"
+    run.log(f"Stopped because: {run.stopped}")
+    return run

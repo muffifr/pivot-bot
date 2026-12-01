@@ -1,0 +1,9 @@
+[11:42:00] Creating 1 item(s): Zed - Kiwi - Frupia
+[11:42:00] opening the Items page: http://127.0.0.1:9933/items/
+[11:42:01] OK   items page open
+[11:42:01] --- item 1/1: Zed - Kiwi - Frupia
+[11:42:06] filled: Zed - Kiwi - Frupia  |  type Semi-Finished Goods  |  category Production Line  |  unit KGs
+[11:42:06] (auto-confirmed) Save item 'Zed - Kiwi - Frupia' (KGs)?
+[11:42:06] message after Save: Item saved
+[11:42:06] OK   item:Zed - Kiwi - Frupia created
+[11:42:06] Stopped because: finished: 1 created, 0 skipped
