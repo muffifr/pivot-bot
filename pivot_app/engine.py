@@ -1413,8 +1413,11 @@ def execute(page, args, plan, resume, auto, io=None):
 
 
 def launch(p, args):
+    # visible browser: page follows the real window size (a fixed viewport cut pages off / left gaps); start maximized
+    size = ({"viewport": {"width": 1400, "height": 900}} if args.headless
+            else {"no_viewport": True, "args": ["--start-maximized"]})
     ctx = p.chromium.launch_persistent_context(args.profile, headless=args.headless, slow_mo=args.slow,
-                                               channel=args.channel, viewport={"width": 1400, "height": 900})
+                                               channel=args.channel, **size)
     ctx.set_default_timeout(15000)
     page = ctx.pages[0] if ctx.pages else ctx.new_page()
     return ctx, page
