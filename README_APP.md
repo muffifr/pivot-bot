@@ -91,6 +91,16 @@ Makes items on Pivot's Items page (`/items`, set in Settings) with **Add item**,
 - Templates (name format, type, category, items and their units) are edited on the same tab and saved in
   `pivot_data/item_templates.json` (kept by updates).
 
+## New BOM for another flavour (BOMs tab)
+1. Type the base BOM (code or name), the new flavour and the new BOM code, then **Start**.
+2. The bot searches Bills of material, clicks **Duplicate** (an unsaved copy: the original never changes; it stops if the
+   copy's code does not end in `-COPY`), and asks you to confirm the old flavour (it guesses from the BOM name).
+3. Every component (and the production item) with the old flavour becomes the same item with the new flavour
+   (`Apple Pulp` -> `Mango Pulp`). Not found exactly? It shows what Pivot has and you pick.
+4. It asks the quantity of each **Mixing** input and lets you add more inputs there.
+5. Code = yours, Name = old name with the flavour swapped, **Active** ticked. Version, base qty, unit, routing, dates and
+   **Default** are not touched. Then **Save** and **Update cost**.
+
 ## Using it
 1. Click **Open Pivot browser** (top right), log into Pivot there (it remembers you).
 2. New: nothing to prepare, the bot opens Pivot's new work order page (/production/workorder/new) itself. Resume: open the released work order first.

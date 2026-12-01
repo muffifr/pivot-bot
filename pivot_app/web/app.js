@@ -176,7 +176,7 @@ function showAsk(ev) {
     ev.kind === 'choice' && v !== 'q' ? `${v})  ${l}` : l));
   const kids = [h('h3', {}, titles[ev.kind] || 'Question'), h('pre', {}, ev.text)];
   let box;
-  if (ev.allow_text) { box = h('input', { type: 'text', placeholder: 'Type it here, e.g. MC-06' }); kids.push(h('div', { class: 'field' }, box, h('button', { class: 'btn primary', onclick: () => box.value.trim() && answer(box.value.trim()) }, 'Use this')) ); }
+  if (ev.allow_text) { box = h('input', { type: 'text', placeholder: ev.placeholder || 'Type it here, e.g. MC-06', value: ev.default || '' }); box.onkeydown = e => { if (e.key === 'Enter' && box.value.trim()) answer(box.value.trim()); }; kids.push(h('div', { class: 'field' }, box, h('button', { class: 'btn primary', onclick: () => box.value.trim() && answer(box.value.trim()) }, 'Use this')) ); }
   kids.push(h('div', { class: 'choices' + (long ? '' : ' inline') }, btns));
   document.body.append(h('div', { class: 'modal-bg', 'data-id': ev.id }, h('div', { class: 'modal' }, kids)));
   if (box) box.focus();
@@ -359,9 +359,10 @@ function renderRun(view) {
     else if ((m = line.match(/(?:OK\s+|\] )OP-(\d+)(?::(?:setup|start_run|output_entered)|: trying machine)/))) setChip(+m[1], 'active');
   });
   App.on('job', ev => {
-    if (ev.mode === 'items') {                       // Items tab job: no work order steps to show
-      if (ev.state === 'running') { ops.innerHTML = ''; bar.style.width = '0%'; setBanner('stop', 'Creating items...', 'run'); }
-      else if (ev.state === 'finished') { const stp = ev.stopped || '', fin = /^finished/.test(stp); setBanner(fin ? 'ok' : /stopped by you/i.test(stp) ? 'stop' : 'bad', (fin ? 'Items: ' : 'Items stopped: ') + stp, fin ? 'ok' : 'bad'); }
+    if (ev.mode === 'items' || ev.mode === 'bom') {  // Items / BOMs tab job: no work order steps to show
+      const what = ev.mode === 'bom' ? 'BOM' : 'Items';
+      if (ev.state === 'running') { ops.innerHTML = ''; bar.style.width = '0%'; setBanner('stop', ev.mode === 'bom' ? 'Making the BOM...' : 'Creating items...', 'run'); }
+      else if (ev.state === 'finished') { const stp = ev.stopped || '', fin = /^finished/.test(stp); setBanner(fin ? 'ok' : /stopped by you/i.test(stp) ? 'stop' : 'bad', (fin ? what + ': ' : what + ' stopped: ') + stp + (ev.warnings && ev.warnings.length ? '. Notes: ' + ev.warnings.join(' | ') : ''), fin ? 'ok' : 'bad'); }
       return;
     }
     if (ev.state === 'running') { drawOps(); setBanner('stop', 'Running...', 'run'); (App.lastPlan ? App.lastPlan.ops : []).forEach((o, i) => { if (o.action === 'skip') setChip(i, 'skip'); }); }
@@ -413,7 +414,7 @@ App.addTab({ id: 'settings', title: 'Settings', render(view) {
     const dm = h('select', {}, [['ask', 'Ask me'], ['auto', 'Auto']].map(([v, l]) => h('option', { value: v, selected: s.default_mode === v }, l))); dm.onchange = () => s.default_mode = dm.value;
     const hl = h('input', { type: 'checkbox', checked: !!s.headless }); hl.onchange = () => s.headless = hl.checked;
     card.append(h('h3', {}, 'Settings', h('small', {}, 'applied the next time the Pivot browser is opened')),
-      f('Pivot address', 'url'), f('Work Orders page address (used by the Calendar)', 'work_orders_url'), f('Items page address (used by the Items tab)', 'items_url'), f('Receipt and floor location', 'location'),
+      f('Pivot address', 'url'), f('Work Orders page address (used by the Calendar)', 'work_orders_url'), f('Items page address (used by the Items tab)', 'items_url'), f('Bills of material address (used by the BOMs tab)', 'boms_url'), f('Receipt and floor location', 'location'),
       h('label', { class: 'field' }, h('span', {}, 'Browser'), ch), h('label', { class: 'field' }, h('span', {}, 'Mode when the app starts'), dm),
       h('div', { class: 'two' }, f('Auto mode: wait for materials (minutes)', 'wait_minutes', { type: 'number' }), f('Auto mode: re-check every (seconds)', 'poll_seconds', { type: 'number' })),
       f('Slow motion (ms, for watching it work)', 'slow', { type: 'number' }),

@@ -1,0 +1,447 @@
+"""Make a new BOM for another flavour by duplicating an existing one (BOMs tab).
+
+Bills of material list -> search the base BOM -> Duplicate. Pivot opens an UNSAVED "New BOM" form
+(code "<code>-COPY", name "<name> (copy)"), so the original BOM is never changed. On that copy:
+  * every component whose name contains the old flavour is swapped for the same item with the new flavour
+    ("Apple Pulp" -> "Mango Pulp"); the production item too
+  * you give the quantity of every Input in the MIXING step, and can add extra inputs there
+  * Code = what you type, Name = old name with the flavour swapped, Active ticked
+  * NOT touched: version, base qty, unit, routing, effective from/to, Default
+then Save, then Update cost.
+"""
+from __future__ import annotations
+
+import re
+
+from . import engine as E
+
+DEFAULT_BOMS_URL = "https://pivot-erp.com/production/boms"
+GENERIC = {"leather", "bites", "bite", "bar", "copy", "ka", "drum", "filling", "tray", "gm", "kg", "pulpito", "frupia"}
+MIX_RE = re.compile(r"mix", re.I)
+
+# Each component table + the section (step) it belongs to. Sections are tagged data-pb-sec=<n> so we can find
+# their "Add component" button again.
+SECTIONS_JS = r"""() => {
+  const out = [];
+  const tables = [...document.querySelectorAll('table')];
+  tables.forEach((t, ti) => {
+    if (t.offsetParent === null) return;
+    let sec = t.parentElement, header = '';
+    while (sec && sec !== document.body) {
+      if (sec.querySelectorAll('table').length > 1) { sec = null; break; }
+      const m = (sec.innerText || '').match(/\d+\s*[—–-]\s*OP-\d+\s*[—–-]\s*[^\n]+/);
+      if (m) { header = m[0].replace(/\s*\d+\s+components?.*$/i, '').trim(); break; }
+      sec = sec.parentElement;
+    }
+    if (!header) return;
+    sec.setAttribute('data-pb-sec', String(out.length));
+    const hdr = [...t.querySelectorAll('thead th')].map(h => h.innerText.trim().toLowerCase());
+    const col = n => hdr.findIndex(h => h === n || h.startsWith(n));
+    const rows = [...t.querySelectorAll('tbody tr')].map(r => {
+      const c = [...r.querySelectorAll('td')].map(x => x.innerText.trim().replace(/\s+/g, ' '));
+      return { line: c[col('line')] || '', role: c[col('role')] || '', comp: c[col('component')] || '', qty: c[col('qty')] || '', unit: c[col('unit')] || '' };
+    }).filter(r => r.comp);
+    out.push({ sec: out.length, table: ti, header, rows });
+  });
+  return out;
+}"""
+
+
+class BomError(Exception):
+    pass
+
+
+# ----------------------------------------------------------------------------- names and flavours
+
+def comp_name(text: str) -> str:
+    """'SFG120 — Apple Pulp' -> 'Apple Pulp'."""
+    parts = re.split(r"\s+[—–]\s+", text or "", maxsplit=1)
+    return (parts[1] if len(parts) == 2 else text or "").strip()
+
+
+def _flav_re(old: str):
+    words = [re.escape(w) for w in old.split()]
+    return re.compile(r"(?<![A-Za-z0-9])" + r"\s+".join(words) + r"(?![A-Za-z0-9])", re.I)
+
+
+def has_flavour(text: str, old: str) -> bool:
+    return bool(old.strip()) and bool(_flav_re(old).search(text or ""))
+
+
+def swap(text: str, old: str, new: str) -> str:
+    """Replace the old flavour by the new one, keeping the style: 'APPLE BITES' -> 'MANGO BITES'."""
+    def rep(m):
+        s = m.group(0)
+        if s.isupper():
+            return new.upper()
+        if s.islower():
+            return new.lower()
+        return new
+    return _flav_re(old).sub(rep, text or "")
+
+
+def guess_flavour(bom_name: str, item: str) -> str:
+    """Old flavour guessed from the BOM name and its production item, e.g. 'APPLE BITES' + 'Leather Bites - Apple'."""
+    name_words = [w.lower() for w in re.findall(r"[A-Za-z0-9]+", re.sub(r"\(copy\)", "", bom_name or "", flags=re.I))]
+    item_words = re.findall(r"[A-Za-z0-9]+", comp_name(item))
+    best = []
+    for i in range(len(item_words)):
+        for j in range(i + 1, len(item_words) + 1):
+            seq = item_words[i:j]
+            low = [w.lower() for w in seq]
+            if all(w in GENERIC or any(ch.isdigit() for ch in w) for w in low):
+                continue
+            n = len(low)
+            if any(name_words[k:k + n] == low for k in range(len(name_words) - n + 1)) and n > len(best):
+                best = seq
+    junk = lambda w: w.lower() in GENERIC or any(ch.isdigit() for ch in w)
+    while best and junk(best[0]):
+        best = best[1:]
+    while best and junk(best[-1]):
+        best = best[:-1]
+    if best:
+        return " ".join(best)
+    tail = comp_name(item).split(" - ")[-1].strip()
+    return tail if tail.lower() not in GENERIC else ""
+
+
+def to_number(text):
+    try:
+        return float(str(text).replace(",", "").strip())
+    except ValueError:
+        return None
+
+
+# ----------------------------------------------------------------------------- Pivot helpers
+
+def _visible_first(loc):
+    try:
+        for i in range(loc.count()):
+            if loc.nth(i).is_visible():
+                return loc.nth(i)
+    except Exception:
+        pass
+    return None
+
+
+def _settle(page, secs=0.8):
+    try:
+        page.wait_for_load_state("networkidle", timeout=8000)
+    except Exception:
+        pass
+    E.nap(secs)
+
+
+def _options_text(page):
+    opts = E.options(page)
+    return opts, [E.norm(opts.nth(i).inner_text()) for i in range(opts.count())]
+
+
+def _type_in(page, field, text):
+    field.click()
+    try:
+        if field.is_editable(timeout=1000):
+            field.fill("", timeout=3000)
+            field.press_sequentially(text, delay=15)
+    except Exception:
+        pass
+    E.until(lambda: E.options(page).count() > 0, 6)
+    E.nap(0.8)
+
+
+def choose_item(page, run, field, wanted: str, flavour: str, why: str):
+    """In an item dropdown, pick the item named `wanted` (any capitals). Not found or unclear: ask the user,
+    showing what Pivot offers for the flavour. Returns the option text chosen, or None to keep the old one."""
+    _type_in(page, field, wanted)
+    opts, texts = _options_text(page)
+    exact = [i for i, t in enumerate(texts) if comp_name(t).lower() == wanted.lower() or t.lower() == wanted.lower()]
+    if len(exact) == 1:
+        opts.nth(exact[0]).click()
+        E.nap(0.5)
+        return texts[exact[0]]
+    search = flavour
+    while True:
+        _type_in(page, field, search)
+        opts, texts = _options_text(page)
+        shown = texts[:15]
+        choices = [(str(n), t) for n, t in enumerate(shown, 1)] + [("keep", "Keep the old item"), ("q", "Stop here")]
+        a = run.io.ask("choice", f"{why}\nI looked for '{wanted}' but did not find exactly that item.\n"
+                       + (f"Pivot shows these for '{search}':" if shown else f"Pivot shows nothing for '{search}'.")
+                       + "\nPick one, or type other words to search for.", choices, allow_text=True,
+                       placeholder="Search, e.g. mango pulp")
+        if a == "q":
+            page.keyboard.press("Escape")
+            run.stopped = f"you stopped at: {why}"
+            raise E.Quit()
+        if a == "keep":
+            page.keyboard.press("Escape")
+            return None
+        if a.isdigit() and 1 <= int(a) <= len(shown):
+            opts.nth(int(a) - 1).click()
+            E.nap(0.5)
+            return shown[int(a) - 1]
+        search = a
+
+
+def scan(page):
+    return page.evaluate(SECTIONS_JS)
+
+
+def row_locator(page, table_index, line):
+    t = page.locator("table").nth(table_index)
+    rows = t.locator("tbody tr")
+    for i in range(rows.count()):
+        cells = rows.nth(i).locator("td")
+        if cells.count() and E.norm(cells.nth(0).inner_text()) == str(line):
+            return rows.nth(i)
+    raise BomError(f"line {line} not found in its table")
+
+
+def edit_button(row):
+    b = row.get_by_role("button", name=re.compile(r"edit", re.I))
+    if b.count():
+        return b.first
+    return row.locator("button").first        # pencil comes before the delete icon
+
+
+def ask_qty(run, text, old):
+    while True:
+        a = run.io.ask("text", text, [("keep", f"Keep {old}")] if old not in ("", None) else [], allow_text=True,
+                       placeholder="Quantity, e.g. 400", default="")
+        if a == "keep":
+            return None
+        if to_number(a) is not None:
+            return str(to_number(a)).rstrip("0").rstrip(".") if "." in str(to_number(a)) else str(int(to_number(a)))
+        run.log(f"'{a}' is not a number: asking again")
+
+
+def dialog_apply(page, run, dlg, what):
+    dlg.get_by_role("button", name=re.compile(r"^\s*(apply|save|ok|add)\s*$", re.I)).first.click()
+    if not E.until(lambda: not dlg.is_visible(), 10):
+        run.manual(page, "component_dialog", f"The component dialog did not close after Apply ({what}). "
+                   f"Fix it in the dialog and press Apply (or Cancel), then continue.")
+
+
+# ----------------------------------------------------------------------------- the job
+
+def open_boms(page, run, url):
+    run.log(f"opening Bills of material: {url}")
+    page.goto(url)
+    _settle(page)
+    for attempt in range(3):
+        if E.until(lambda: _visible_first(page.get_by_placeholder(re.compile("search", re.I))) or
+                   _visible_first(page.get_by_label(re.compile(r"^\s*search", re.I))), 30):
+            run.ok("BOM list open")
+            return
+        if attempt < 2:
+            run.manual(page, "boms_page", f"The Bills of material list did not appear at {url}. "
+                       f"If Pivot asks you to log in, log in, then continue.")
+            page.goto(url)
+            _settle(page)
+    run.stopped = f"the Bills of material list did not appear at {url}"
+    raise E.Quit()
+
+
+def list_rows(page):
+    return page.evaluate("""() => { const out = [];
+      for (const t of document.querySelectorAll('table')) { if (t.offsetParent === null) continue;
+        const hdr = [...t.querySelectorAll('thead th')].map(h => h.innerText.trim().toLowerCase());
+        const ci = hdr.indexOf('code'), ni = hdr.indexOf('name'), ii = hdr.indexOf('item');
+        if (ci < 0) continue;
+        [...t.querySelectorAll('tbody tr')].forEach((r, k) => { const c = [...r.querySelectorAll('td')].map(x => x.innerText.trim().replace(/\\s+/g, ' '));
+          if (c.length > ci) out.push({ k, code: c[ci], name: ni >= 0 ? c[ni] : '', item: ii >= 0 ? c[ii] : '' }); }); }
+      return out; }""")
+
+
+def find_base(page, run, base):
+    box = (_visible_first(page.get_by_placeholder(re.compile("search", re.I)))
+           or _visible_first(page.get_by_label(re.compile(r"^\s*search", re.I))))
+    box.fill("")
+    box.press_sequentially(base, delay=15)
+    _settle(page, 1.0)
+    E.until(lambda: list_rows(page) and all(base.lower() in (r["code"] + " " + r["name"] + " " + r["item"]).lower()
+                                            for r in list_rows(page)), 10)
+    rows = list_rows(page)
+    hits = [r for r in rows if r["code"].lower() == base.lower()] or [r for r in rows if r["name"].lower() == base.lower()]
+    if len(hits) != 1:
+        hits = rows if len(rows) == 1 else []
+    if not hits:
+        if not rows:
+            run.stopped = f"no BOM found for '{base}'"
+            raise E.Quit()
+        a = run.io.ask("choice", f"Which BOM is the base? Pivot shows these for '{base}':",
+                       [(str(n), f"{r['code']}  -  {r['name']}  -  {r['item']}") for n, r in enumerate(rows[:15], 1)]
+                       + [("q", "Stop here")])
+        if a == "q":
+            run.stopped = "you stopped at choosing the base BOM"
+            raise E.Quit()
+        hits = [rows[int(a) - 1]]
+    return hits[0]
+
+
+def duplicate(page, run, base_row):
+    row = page.locator("table tbody tr").filter(has=page.locator("td", has_text=base_row["code"]))
+    row = row.first
+    btn = row.get_by_role("button", name=re.compile(r"duplicate|copy", re.I))
+    btn = btn.first if btn.count() else row.locator("button").first
+    btn.click()
+    code_box = page.get_by_label("Code", exact=True).first
+    if not E.until(lambda: code_box.is_visible() and code_box.input_value().strip().upper().endswith("-COPY"), 30):
+        run.debug(page, "duplicate")
+        run.stopped = ("after Duplicate the form did not show a code ending in -COPY: stopped so the original BOM "
+                       "is not changed")
+        raise E.Quit()
+    _settle(page, 1.0)
+    run.ok("duplicated", f"(copy form open, code {code_box.input_value()})")
+
+
+def make_bom(page, args, req, auto, io=None):
+    """req: {base, flavour, code}. Returns the Run."""
+    run = E.Run(args, auto, io)
+    url = getattr(args, "boms_url", "") or DEFAULT_BOMS_URL
+    new_fl = re.sub(r"\s+", " ", req.get("flavour", "")).strip()
+    new_fl = " ".join(w[:1].upper() + w[1:] for w in new_fl.split(" "))
+    new_code = (req.get("code") or "").strip()
+    run.log(f"New BOM for {new_fl} from base '{req.get('base')}', code {new_code}")
+    try:
+        open_boms(page, run, url)
+        base = find_base(page, run, req["base"].strip())
+        run.log(f"base BOM: {base['code']}  |  {base['name']}  |  {base['item']}")
+
+        old_fl = guess_flavour(base["name"], base["item"])
+        a = run.io.ask("text", f"Base BOM '{base['code']}' ({base['name']}, item {base['item']}).\n"
+                       f"Which flavour does it use (the one to replace with {new_fl})?",
+                       ([("ok", f"{old_fl}  (my guess)")] if old_fl else []) + [("q", "Stop here")], allow_text=True,
+                       placeholder="Old flavour, e.g. Apple")
+        if a == "q":
+            run.stopped = "you stopped at the old flavour"
+            raise E.Quit()
+        old_fl = old_fl if a == "ok" else a.strip()
+        if old_fl.lower() == new_fl.lower():
+            run.stopped = "the old and new flavour are the same"
+            raise E.Quit()
+        run.log(f"replacing flavour '{old_fl}' with '{new_fl}'")
+
+        duplicate(page, run, base)
+
+        # ---- header
+        code_box = page.get_by_label("Code", exact=True).first
+        name_box = page.get_by_label("Name", exact=True).first
+        old_name = re.sub(r"\s*\(copy\)\s*$", "", name_box.input_value(), flags=re.I).strip()
+        new_name = swap(old_name, old_fl, new_fl)
+        item_box = page.get_by_label("Item", exact=True).first
+        old_item = item_box.input_value() or E.norm(item_box.locator("xpath=ancestor::div[contains(@class,'v-input')][1]").inner_text())
+        old_item = re.sub(r"^\s*Item\s*", "", old_item).strip() or base["item"]
+        want_item = swap(comp_name(old_item), old_fl, new_fl)
+        if comp_name(old_item).lower() != want_item.lower():
+            got = choose_item(page, run, item_box, want_item, new_fl, f"Production item ({comp_name(old_item)} -> {want_item})")
+            run.log(f"production item: {got or 'kept ' + old_item}")
+        else:
+            run.warnings.append(f"production item '{old_item}' does not contain '{old_fl}': left as it is")
+        code_box.fill(new_code)
+        name_box.fill(new_name)
+        active = page.get_by_label("Active", exact=True).first
+        if not active.is_checked():
+            active.check()
+        run.ok("header", f"code {new_code}, name {new_name}, active")
+
+        # ---- components: swap flavour items everywhere
+        changed = []
+        for s in scan(page):
+            for r in s["rows"]:
+                if not has_flavour(comp_name(r["comp"]), old_fl):
+                    continue
+                want = swap(comp_name(r["comp"]), old_fl, new_fl)
+                row = row_locator(page, s["table"], r["line"])
+                edit_button(row).click()
+                dlg = E.dialog(page)
+                dlg.wait_for(state="visible", timeout=10000)
+                field = dlg.get_by_label("Component", exact=True).first
+                got = choose_item(page, run, field, want, new_fl, f"{s['header']}, line {r['line']}: {comp_name(r['comp'])} -> {want}")
+                if got is None:
+                    dlg.get_by_role("button", name=re.compile(r"^\s*cancel\s*$", re.I)).first.click()
+                    E.until(lambda: not dlg.is_visible(), 5)
+                    run.warnings.append(f"kept {r['comp']} ({s['header']} line {r['line']})")
+                    continue
+                dialog_apply(page, run, dlg, want)
+                changed.append(f"{r['comp']} -> {got}")
+                run.ok(f"swap line {r['line']}", f"{r['comp']} -> {got}")
+                E.nap(0.5)
+
+        # ---- mixing inputs: quantities, then extra inputs
+        mix = [s for s in scan(page) if MIX_RE.search(s["header"])]
+        if not mix:
+            run.warnings.append("no MIXING step found: no quantities asked")
+        for s in mix[:1]:
+            for r in [x for x in s["rows"] if x["role"].lower().startswith("input")]:
+                q = ask_qty(run, f"{s['header']}: quantity of {r['comp']} ({r['unit']})?  Now: {r['qty']}", r["qty"])
+                if q is None or to_number(q) == to_number(r["qty"]):
+                    continue
+                row = row_locator(page, s["table"], r["line"])
+                edit_button(row).click()
+                dlg = E.dialog(page)
+                dlg.wait_for(state="visible", timeout=10000)
+                dlg.get_by_label("Quantity", exact=True).first.fill(q)
+                dialog_apply(page, run, dlg, f"quantity of {r['comp']}")
+                run.ok(f"qty line {r['line']}", f"{r['comp']}: {r['qty']} -> {q}")
+                E.nap(0.5)
+            while True:
+                a = run.io.ask("choice", f"Add another input to {s['header']}?", [("no", "No, that's all"), ("yes", "Yes, add an input")])
+                if a != "yes":
+                    break
+                what = run.io.ask("text", "Which item? Type its name or code.", [], allow_text=True, placeholder="e.g. Sugar or RM079")
+                sec = page.locator(f'[data-pb-sec="{s["sec"]}"]')
+                scan(page)          # re-tag sections
+                sec.get_by_role("button", name=re.compile(r"add component", re.I)).first.click()
+                dlg = E.dialog(page)
+                dlg.wait_for(state="visible", timeout=10000)
+                got = choose_item(page, run, dlg.get_by_label("Component", exact=True).first, what, what, f"New input for {s['header']}")
+                if got is None:
+                    dlg.get_by_role("button", name=re.compile(r"^\s*cancel\s*$", re.I)).first.click()
+                    continue
+                q = ask_qty(run, f"Quantity of {got}?", "")
+                if q:
+                    dlg.get_by_label("Quantity", exact=True).first.fill(q)
+                dialog_apply(page, run, dlg, f"new input {got}")
+                run.ok("added input", f"{got} qty {q}")
+                E.nap(0.5)
+
+        # ---- save
+        summary = (f"Code {new_code}\nName {new_name}\nItem {want_item}\nActive: yes\n"
+                   + ("Swapped:\n  " + "\n  ".join(changed) if changed else "No components swapped"))
+        if not run.confirm(f"Save the new BOM?\n{summary}"):
+            run.stopped = "you did not save (the copy is still open, unsaved)"
+            raise E.Quit()
+        E.click_btn(page, "Save")
+        E.nap(1.5)
+        msg = E.toast(page)
+        if msg:
+            run.log(f"message after Save: {msg}")
+        if re.search(r"error|fail|invalid|required|exists|duplicate|cannot", msg or "", re.I):
+            run.manual(page, "bom_save", f"Saving did not work (Pivot says: '{msg}'). Fix it and save it yourself, then continue.")
+        run.ok("saved", f"BOM {new_code}")
+
+        # ---- update cost
+        upd = lambda: _visible_first(page.get_by_role("button", name=re.compile(r"update\s*cost", re.I)))
+        if E.until(upd, 20):
+            upd().click()
+            confirm_dialog = getattr(E, "confirm_dialog")
+            confirm_dialog(page, run, "update_cost", wait=3)
+            E.nap(1.5)
+            m2 = E.toast(page)
+            run.ok("update cost", f"({m2})" if m2 else "")
+        else:
+            run.manual(page, "update_cost", "I could not find an 'Update cost' button after saving. Click it yourself, then continue.")
+        run.results.append({"code": new_code, "name": new_name, "swapped": changed})
+        run.stopped = f"finished: BOM {new_code} saved"
+    except E.Quit as e:
+        if isinstance(e, E.Stopped) and not run.stopped:
+            run.stopped = "stopped by you (Stop button)"
+    except Exception as e:
+        try:
+            run.debug(page, "bom_error")
+        except Exception:
+            pass
+        run.stopped = f"unexpected error: {type(e).__name__}: {e}"
+    run.log(f"Stopped because: {run.stopped}")
+    return run

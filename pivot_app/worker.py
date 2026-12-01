@@ -78,11 +78,11 @@ class JsonIO:
     def alert(self, kind, text=""):
         send(type="alert", kind=kind, text=text, at=time.time())
 
-    def ask(self, kind, text, choices=None, allow_text=False):
+    def ask(self, kind, text, choices=None, allow_text=False, placeholder="", default=""):
         self.n += 1
         qid = self.n
         send(type="ask", id=qid, kind=kind, text=text, choices=[[v, l] for v, l in (choices or [])],
-             allow_text=allow_text)
+             allow_text=allow_text, placeholder=placeholder, default=default)
         with ANS_CV:
             while qid not in ANSWERS:
                 if E.STOP.is_set():
@@ -101,7 +101,8 @@ def make_args(settings: dict):
         yes=False, location=s.get("location") or E.LOCATION,
         work_orders_url=s.get("work_orders_url") or E.DEFAULT_WO_URL,
         sync_delay=float(s.get("sync_delay") if s.get("sync_delay") not in (None, "") else 5),
-        items_url=s.get("items_url") or "https://pivot-erp.com/items")
+        items_url=s.get("items_url") or "https://pivot-erp.com/items",
+        boms_url=s.get("boms_url") or "https://pivot-erp.com/production/boms")
 
 
 def reader():
@@ -310,6 +311,23 @@ def create_items(msg):
     send(type="job", state="running", mode="items", auto=auto)
     run = I.create_items(E.live_page(STATE["ctx"]), args, msg.get("items") or [], auto, io=JsonIO())
     send(type="job", state="finished", mode="items", run_dir=str(run.dir), stopped=run.stopped, docno="",
+         warnings=run.warnings, results=run.results)
+
+
+@command("make_bom")
+def make_bom(msg):
+    """Make a new BOM for another flavour by duplicating a base BOM (BOMs tab)."""
+    from . import bom as B
+    if not browser_alive():
+        send(type="job", state="error", text="The Pivot browser is not open. Click 'Open Pivot browser' first.")
+        return
+    args = make_args(msg.get("settings"))
+    auto = bool(msg.get("auto"))
+    args.yes = auto
+    E.STOP.clear()
+    send(type="job", state="running", mode="bom", auto=auto)
+    run = B.make_bom(E.live_page(STATE["ctx"]), args, msg.get("req") or {}, auto, io=JsonIO())
+    send(type="job", state="finished", mode="bom", run_dir=str(run.dir), stopped=run.stopped, docno="",
          warnings=run.warnings, results=run.results)
 
 

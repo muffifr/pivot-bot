@@ -58,6 +58,7 @@ DEFAULT_SETTINGS = {
     "url": E.DEFAULT_URL, "work_orders_url": E.DEFAULT_WO_URL, "location": E.LOCATION, "channel": "", "slow": 0,
     "wait_minutes": 60, "poll_seconds": 60, "sync_delay": 5, "default_mode": "ask", "headless": False,
     "update_url": "", "auto_check": True, "sound_alerts": True, "items_url": "https://pivot-erp.com/items",
+    "boms_url": "https://pivot-erp.com/production/boms",
 }
 
 
@@ -427,6 +428,20 @@ def api_items_run(q, body):
         return {"ok": False, "error": str(e)}
     CORE.send({"cmd": "create_items", "items": its, "auto": bool(body.get("auto")), "settings": load_settings()})
     return {"ok": True, "items": its}
+
+
+@route("POST", "/api/boms/run")
+def api_boms_run(q, body):
+    if CORE.state["job"] == "running":
+        return {"ok": False, "error": "a job is already running"}
+    if not CORE.alive() or not CORE.state["browser"]:
+        return {"ok": False, "error": "Open the Pivot browser first."}
+    req = {k: str(body.get(k) or "").strip() for k in ("base", "flavour", "code")}
+    missing = [n for k, n in (("base", "base BOM"), ("flavour", "new flavour"), ("code", "new BOM code")) if not req[k]]
+    if missing:
+        return {"ok": False, "error": "Fill in: " + ", ".join(missing)}
+    CORE.send({"cmd": "make_bom", "req": req, "auto": bool(body.get("auto")), "settings": load_settings()})
+    return {"ok": True}
 
 
 @route("POST", "/api/answer")
