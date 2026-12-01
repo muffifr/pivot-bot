@@ -21,6 +21,7 @@ const DEFAULT_PROCS = OPS.map(([key, name]) => ({ key, name, optional: ['drying_
 const procs = () => App.config.processes;
 const slug = s => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 const ICONS = {
+  globe: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
   boms: '<path d="M4 4h6v6H4z"/><path d="M14 5h6M14 9h4M4 14h6v6H4z"/><path d="M14 15h6M14 19h4"/>',
   items: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
   flow: '<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="9" y="15" width="6" height="6" rx="1"/><path d="M9 6h6M6 9v3a3 3 0 0 0 3 3M18 9v3a3 3 0 0 1-3 3"/>',
@@ -50,7 +51,7 @@ function svg(name) {
 
 /* ---------- sidebar groups (tabs not listed here, e.g. from plugins, go under "More") ---------- */
 const SIDE_GROUPS = [
-  { title: '', ids: ['run', 'history'] },
+  { title: '', ids: ['pivot', 'run', 'history'] },
   { title: 'Work orders', ids: ['new', 'calendar', 'templates'] },
   { title: 'Make in Pivot', ids: ['items', 'boms'] },
   { title: 'More', ids: [] },
@@ -164,7 +165,7 @@ App.on('clipboard', ev => {
   if (ev.ok) App.toast(`Debug files copied (${ev.files.length}): paste them into the chat with Ctrl+V`, 7000);
   else App.toast('Could not copy the debug files: ' + ev.error + (ev.folder ? ' (they are in ' + ev.folder + ')' : ''), 8000);
 });
-$('#btn-open').onclick = async () => { App.opening = true; updateHeader(); const r = await App.api('/api/open_browser', {}); if (r.ok === false) App.opening = false; if (r.ok === false) App.toast(r.error); else App.toast('Opening the Pivot browser...'); };
+$('#btn-open').onclick = async () => { App.opening = true; updateHeader(); const r = await App.api('/api/open_browser', {}); if (r.ok === false) App.opening = false; else if (r.window !== 'outside' && App.tabs.pivot) App.show('pivot'); if (r.ok === false) App.toast(r.error); else App.toast('Opening the Pivot browser...'); };
 $('#btn-stop').onclick = () => App.api('/api/stop', {});
 $('#btn-force').onclick = async () => {
   if (!(await App.confirm('Force stop?', 'This kills the bot and closes its browser immediately.\nA work order may be left half-entered (you can open it and use Resume).', 'Force stop', true))) return;

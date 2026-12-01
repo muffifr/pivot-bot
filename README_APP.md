@@ -101,6 +101,12 @@ Makes items on Pivot's Items page (`/items`, set in Settings) with **Add item**,
 5. Code = yours, Name = old name with the flavour swapped, **Active** ticked. Version, base qty, unit, routing, dates and
    **Default** are not touched. Then **Save** and **Update cost**.
 
+## The Pivot browser inside the app (Pivot tab)
+**Open Pivot browser** starts the browser and shows it in the **Pivot** tab: a live picture of it, and your clicks, typing,
+scrolling and pasting go to it. You can also watch the bot work there. The real window waits off-screen.
+**Pop out** puts the real window back on your screen; **Bring back in** hides it again (remembered).
+(Works through Chrome's local debugging connection, open only to this app on this PC.)
+
 ## Using it
 1. Click **Open Pivot browser** (top right), log into Pivot there (it remembers you).
 2. New: nothing to prepare, the bot opens Pivot's new work order page (/production/workorder/new) itself. Resume: open the released work order first.

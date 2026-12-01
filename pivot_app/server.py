@@ -59,6 +59,7 @@ DEFAULT_SETTINGS = {
     "wait_minutes": 60, "poll_seconds": 60, "sync_delay": 5, "default_mode": "ask", "headless": False,
     "update_url": "", "auto_check": True, "sound_alerts": True, "items_url": "https://pivot-erp.com/items",
     "boms_url": "https://pivot-erp.com/production/boms",
+    "browser_window": "inside",          # "inside": shown in the app's Pivot tab; "outside": its own window
 }
 
 
@@ -367,11 +368,47 @@ def api_plan(q, body):
         return {"ok": False, "error": str(e)}
 
 
+def free_port() -> int:
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
 @route("POST", "/api/open_browser")
 def api_open_browser(q, body):
     CORE.start_worker()
-    CORE.send({"cmd": "open_browser", "settings": load_settings()})
-    return {"ok": True}
+    s = load_settings()
+    if not CORE.state.get("browser"):
+        CORE.debug_port = free_port()
+    try:
+        app_port = int((DATA / "app.port").read_text())
+    except Exception:
+        app_port = 8765
+    s.update(_debug_port=getattr(CORE, "debug_port", 0), _app_origin=f"http://127.0.0.1:{app_port}")
+    CORE.send({"cmd": "open_browser", "settings": s})
+    return {"ok": True, "window": s.get("browser_window", "inside")}
+
+
+@route("GET", "/api/pivotview")
+def api_pivotview(q, body):
+    """Tabs of the Pivot browser, for the app's Pivot tab (it then talks to the tab directly)."""
+    port = getattr(CORE, "debug_port", 0)
+    out = {"port": port, "window": load_settings().get("browser_window", "inside"), "browser": CORE.state.get("browser"),
+           "headless": bool(load_settings().get("headless")), "pages": []}
+    if not port or not CORE.state.get("browser"):
+        return out
+    import urllib.request
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))      # local: never via a proxy
+        with opener.open(f"http://127.0.0.1:{port}/json/list", timeout=2) as r:
+            for t in json.loads(r.read().decode("utf-8")):
+                if t.get("type") == "page" and not str(t.get("url", "")).startswith("devtools://"):
+                    out["pages"].append({"id": t["id"], "title": t.get("title", ""), "url": t.get("url", ""),
+                                         "ws": t.get("webSocketDebuggerUrl", "")})
+    except Exception as e:
+        out["error"] = str(e)
+    return out
 
 
 @route("POST", "/api/close_browser")

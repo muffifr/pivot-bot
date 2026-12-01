@@ -102,7 +102,9 @@ def make_args(settings: dict):
         work_orders_url=s.get("work_orders_url") or E.DEFAULT_WO_URL,
         sync_delay=float(s.get("sync_delay") if s.get("sync_delay") not in (None, "") else 5),
         items_url=s.get("items_url") or "https://pivot-erp.com/items",
-        boms_url=s.get("boms_url") or "https://pivot-erp.com/production/boms")
+        boms_url=s.get("boms_url") or "https://pivot-erp.com/production/boms",
+        debug_port=int(s.get("_debug_port") or 0), app_origin=s.get("_app_origin") or "",
+        embedded=(s.get("browser_window") or "inside") == "inside")
 
 
 def reader():

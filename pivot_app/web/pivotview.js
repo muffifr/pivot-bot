@@ -1,0 +1,164 @@
+/* Pivot tab: the Pivot browser shown inside the app. The real browser window waits off-screen; this tab shows a live
+   picture of it (Chrome screencast) and passes your mouse, keys, scrolling and pasting to it.
+   "Pop out" puts the real window back on screen; "Bring back in" hides it again. */
+(() => {
+const { h, $ } = App;
+const OFF = -10000;
+let root, img, stage, bar, info, cdp = null, target = null, known = new Set(), meta = null, shown = false, pollT = null, win = 'inside', lastPages = [];
+
+class CDP {
+  constructor(url) {
+    this.n = 0; this.wait = new Map(); this.on = {};
+    this.ready = new Promise((ok, bad) => {
+      this.ws = new WebSocket(url);
+      this.ws.onopen = ok; this.ws.onerror = bad;
+      this.ws.onclose = () => { this.closed = true; for (const [, w] of this.wait) w.bad(new Error('closed')); this.wait.clear(); };
+      this.ws.onmessage = m => {
+        const d = JSON.parse(m.data);
+        if (d.id && this.wait.has(d.id)) { const w = this.wait.get(d.id); this.wait.delete(d.id); d.error ? w.bad(new Error(d.error.message)) : w.ok(d.result); }
+        else if (d.method && this.on[d.method]) this.on[d.method](d.params);
+      };
+    });
+  }
+  send(method, params = {}) {
+    if (this.closed) return Promise.reject(new Error('closed'));
+    const id = ++this.n; this.ws.send(JSON.stringify({ id, method, params }));
+    return new Promise((ok, bad) => this.wait.set(id, { ok, bad }));
+  }
+  close() { try { this.ws.close(); } catch (e) {} }
+}
+
+function status(text) { info.textContent = text || ''; info.style.display = text ? '' : 'none'; img.style.display = text ? 'none' : ''; }
+
+async function attach(t) {
+  if (cdp) { cdp.close(); cdp = null; }
+  target = t; meta = null;
+  if (!t) return status(App.state.browser ? 'Waiting for the Pivot browser...' : 'The Pivot browser is not open. Click "Open Pivot browser".');
+  const c = new CDP(t.ws); cdp = c;
+  try { await c.ready; } catch (e) { return status('Could not connect to the Pivot browser. Close it and open it again.'); }
+  c.on['Page.screencastFrame'] = p => {
+    c.send('Page.screencastFrameAck', { sessionId: p.sessionId }).catch(() => {});
+    if (c !== cdp) return;
+    meta = p.metadata; img.src = 'data:image/jpeg;base64,' + p.data; status('');
+  };
+  c.ws.addEventListener('close', () => { if (c === cdp) { cdp = null; setTimeout(poll, 300); } });
+  await fit();
+  if (shown) start();
+  drawTabs();
+}
+function start() {
+  if (!cdp || !stage) return;
+  const r = stage.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  cdp.send('Page.startScreencast', { format: 'jpeg', quality: 80, maxWidth: Math.round(r.width * dpr), maxHeight: Math.round(r.height * dpr), everyNthFrame: 1 }).catch(() => {});
+}
+function stop() { if (cdp) cdp.send('Page.stopScreencast').catch(() => {}); }
+
+// keep the browser window the same size as this panel (only while it is inside the app)
+async function fit() {
+  if (!cdp || win !== 'inside' || !stage) return;
+  const r = stage.getBoundingClientRect(); if (r.width < 50 || r.height < 50) return;
+  try {
+    const { windowId } = await cdp.send('Browser.getWindowForTarget');
+    const ev = await cdp.send('Runtime.evaluate', { expression: '[outerWidth - innerWidth, outerHeight - innerHeight]', returnByValue: true });
+    const [dx, dy] = ev.result.value || [16, 88];
+    await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+    await cdp.send('Browser.setWindowBounds', { windowId, bounds: { left: OFF, top: OFF, width: Math.round(r.width) + dx, height: Math.round(r.height) + dy } });
+  } catch (e) {}
+  if (shown) start();
+}
+async function setWindow(where) {
+  win = where; await App.api('/api/settings', { browser_window: where });
+  if (cdp) {
+    try {
+      const { windowId } = await cdp.send('Browser.getWindowForTarget');
+      await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+      if (where === 'outside') {
+        await cdp.send('Browser.setWindowBounds', { windowId, bounds: { left: 40, top: 40, width: 1400, height: 900 } });
+        await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'maximized' } });
+        await cdp.send('Page.bringToFront');
+      } else await fit();
+    } catch (e) { App.toast('Could not move the browser window: ' + e.message, 6000); }
+  }
+  drawTabs(); App.toast(where === 'outside' ? 'The Pivot browser is now in its own window' : 'The Pivot browser is back inside the app');
+}
+
+async function poll() {
+  clearTimeout(pollT);
+  let r = null;
+  try { r = await App.api('/api/pivotview'); } catch (e) {}
+  if (r) {
+    win = r.window || 'inside'; lastPages = r.pages || [];
+    const ids = new Set(lastPages.map(p => p.id));
+    const fresh = lastPages.filter(p => !known.has(p.id));
+    known = ids;
+    let t = target && ids.has(target.id) ? lastPages.find(p => p.id === target.id) : null;
+    if (fresh.length && target) t = fresh[0];               // the bot opened a new tab: follow it
+    if (!t) t = lastPages[0] || null;
+    if (!t || !target || t.id !== target.id || !cdp) await attach(t);
+    else { target = t; drawTabs(); }
+    if (r.headless && !lastPages.length && App.state.browser) status('The browser runs hidden (Settings: headless).');
+  }
+  pollT = setTimeout(poll, shown ? 1500 : 4000);
+}
+
+function drawTabs() {
+  if (!bar) return;
+  const tabs = lastPages.map(p => h('button', { class: 'pv-tab' + (target && p.id === target.id ? ' on' : ''), title: p.url, onclick: () => attach(p) }, (p.title || p.url || 'tab').slice(0, 40)));
+  const nav = (fn) => () => cdp && cdp.send('Runtime.evaluate', { expression: fn }).catch(() => {});
+  bar.replaceChildren(h('div', { class: 'pv-tabs' }, tabs),
+    h('button', { class: 'btn small', title: 'Back', onclick: nav('history.back()') }, '←'),
+    h('button', { class: 'btn small', title: 'Reload', onclick: () => cdp && cdp.send('Page.reload').catch(() => {}) }, '⟳'),
+    win === 'inside'
+      ? h('button', { class: 'btn small', title: 'Show the Pivot browser in its own window again', onclick: () => setWindow('outside') }, '⇱ Pop out')
+      : h('button', { class: 'btn small primary', title: 'Hide the window and show the browser here', onclick: () => setWindow('inside') }, '⇲ Bring back in'));
+}
+
+// ---- input: mouse, wheel, keys, paste -> the browser
+const MOD = e => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
+function at(e) {
+  if (!meta || !img.naturalWidth) return null;
+  const r = img.getBoundingClientRect();
+  return { x: (e.clientX - r.left) / r.width * meta.deviceWidth, y: (e.clientY - r.top) / r.height * meta.deviceHeight };
+}
+const BTN = ['left', 'middle', 'right'];
+let lastMove = 0;
+function mouse(type, e) {
+  const p = at(e); if (!p || !cdp) return;
+  cdp.send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, modifiers: MOD(e), button: type === 'mouseMoved' && !e.buttons ? 'none' : BTN[e.button] || 'left',
+    buttons: e.buttons, clickCount: type === 'mouseMoved' ? 0 : (e.detail || 1) }).catch(() => {});
+}
+function key(e) {
+  if (!cdp) return;
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V')) return;      // let the paste event bring the text
+  e.preventDefault();
+  const printable = e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
+  const text = printable ? e.key : e.key === 'Enter' ? '\r' : '';
+  const base = { key: e.key, code: e.code, windowsVirtualKeyCode: e.keyCode, nativeVirtualKeyCode: e.keyCode, modifiers: MOD(e) };
+  cdp.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', text, unmodifiedText: text, ...base }).catch(() => {});
+  cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base }).catch(() => {});
+}
+
+App.addTab({ id: 'pivot', title: 'Pivot', icon: 'globe', render(view) {
+  root = view; view.classList.add('pv-view');
+  bar = h('div', { class: 'pv-bar' });
+  img = h('img', { class: 'pv-img', draggable: 'false', alt: '' });
+  info = h('div', { class: 'pv-info' }, '');
+  stage = h('div', { class: 'pv-stage', tabindex: '0' }, img, info);
+  view.append(bar, stage);
+  stage.addEventListener('mousedown', e => { stage.focus(); e.preventDefault(); mouse('mousePressed', e); });
+  stage.addEventListener('mouseup', e => mouse('mouseReleased', e));
+  stage.addEventListener('mousemove', e => { const n = Date.now(); if (n - lastMove > 30 || e.buttons) { lastMove = n; mouse('mouseMoved', e); } });
+  stage.addEventListener('contextmenu', e => e.preventDefault());
+  stage.addEventListener('wheel', e => { e.preventDefault(); const p = at(e); if (p && cdp) cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: p.x, y: p.y, deltaX: e.deltaX, deltaY: e.deltaY, modifiers: MOD(e) }).catch(() => {}); }, { passive: false });
+  stage.addEventListener('keydown', key);
+  stage.addEventListener('paste', e => { const t = e.clipboardData && e.clipboardData.getData('text'); if (t && cdp) { e.preventDefault(); cdp.send('Input.insertText', { text: t }).catch(() => {}); } });
+  let rt; new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(fit, 250); }).observe(stage);
+  status('The Pivot browser is not open. Click "Open Pivot browser".');
+  drawTabs(); poll();
+}, onShow() { shown = true; start(); poll(); setTimeout(() => stage && stage.focus(), 50); } });
+
+// leaving the tab: stop the live picture (saves CPU)
+const _show = App.show.bind(App);
+App.show = id => { if (id !== 'pivot' && shown) { shown = false; stop(); } _show(id); };
+App.on('browser', ev => { if (ev.ready) { known = new Set(); setTimeout(poll, 600); } else attach(null); });
+})();

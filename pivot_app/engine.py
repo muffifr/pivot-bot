@@ -1443,12 +1443,28 @@ def execute(page, args, plan, resume, auto, io=None):
     return run
 
 
+OFFSCREEN = -10000          # where the window waits while it is shown inside the app
+
+
 def launch(p, args):
-    # visible browser: page follows the real window size (a fixed viewport cut pages off / left gaps); start maximized
-    size = ({"viewport": {"width": 1400, "height": 900}} if args.headless
-            else {"no_viewport": True, "args": ["--start-maximized"]})
+    # visible browser: page follows the real window size (a fixed viewport cut pages off / left gaps)
+    extra = []
+    port = getattr(args, "debug_port", 0)
+    if port:     # the app's "Pivot" tab shows this browser through Chrome's own debugging connection (local only)
+        extra += [f"--remote-debugging-port={port}", f"--remote-allow-origins={getattr(args, 'app_origin', '')}",
+                  # keep drawing while the window is off-screen / covered, or the picture in the app freezes
+                  "--disable-features=CalculateNativeWinOcclusion", "--disable-backgrounding-occluded-windows",
+                  "--disable-renderer-backgrounding"]
+    if args.headless:
+        size = {"viewport": {"width": 1400, "height": 900}}
+    elif port and getattr(args, "embedded", False):
+        size = {"no_viewport": True}
+        extra += [f"--window-position={OFFSCREEN},{OFFSCREEN}", "--window-size=1400,900"]
+    else:
+        size = {"no_viewport": True}
+        extra += ["--start-maximized"]
     ctx = p.chromium.launch_persistent_context(args.profile, headless=args.headless, slow_mo=args.slow,
-                                               channel=args.channel, **size)
+                                               channel=args.channel, args=extra, **size)
     ctx.set_default_timeout(15000)
     page = ctx.pages[0] if ctx.pages else ctx.new_page()
     return ctx, page
