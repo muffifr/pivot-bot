@@ -1,0 +1,15 @@
+[13:08:17] New BOM for Mango from base 'BOM-001-A-Bites', code BOM-001-M-Bites
+[13:08:17] opening Bills of material: http://127.0.0.1:9944/production/boms/
+[13:08:19] OK   BOM list open
+[13:08:20] base BOM: BOM-001-A-Bites  |  APPLE BITES  |  SFG134 — Leather Bites - Apple
+[13:08:20] replacing flavour 'Apple' with 'Mango'
+[13:08:22] OK   duplicated (copy form open, code BOM-001-A-Bites-COPY)
+[13:08:24] production item: SFG234 — Leather Bites - Mango
+[13:08:24] OK   header code BOM-001-M-Bites, name MANGO BITES, active
+[13:08:33] OK   swap line 1 RM144 — Apple Puree Aseptic - Drum -> RM090 — Mango Puree Drum
+[13:08:35] OK   swap line 2 SFG120 — Apple Pulp -> SFG220 — Mango Pulp
+[13:08:37] OK   swap line 3 SFG120 — Apple Pulp -> SFG220 — Mango Pulp
+[13:08:39] OK   swap line 8 SFG131 — Recipe Mix - Apple -> SFG231 — Recipe Mix - Mango
+[13:08:40] OK   qty line 3 SFG220 — Mango Pulp: 400 -> 410
+[13:08:41] debug bundle saved: runs/20261201_130817/debug01_dialog_delete_line_4*
+[13:08:41] Stopped because: needs you (auto mode stops here): A dialog appeared but I can't tell which button confirms. Buttons: ['Cancel', 'Delete']. Confirm it yourself.

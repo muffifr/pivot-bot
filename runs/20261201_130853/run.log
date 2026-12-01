@@ -1,0 +1,15 @@
+[13:08:53] New BOM for Mango from base 'BOM-001-A-Bites', code BOM-001-M-Bites
+[13:08:53] opening Bills of material: http://127.0.0.1:9944/production/boms/
+[13:08:54] OK   BOM list open
+[13:08:55] base BOM: BOM-001-A-Bites  |  APPLE BITES  |  SFG134 — Leather Bites - Apple
+[13:08:55] replacing flavour 'Apple' with 'Mango'
+[13:08:57] OK   duplicated (copy form open, code BOM-001-A-Bites-COPY)
+[13:08:59] production item: SFG234 — Leather Bites - Mango
+[13:08:59] OK   header code BOM-001-M-Bites, name MANGO BITES, active
+[13:09:08] OK   swap line 1 RM144 — Apple Puree Aseptic - Drum -> RM090 — Mango Puree Drum
+[13:09:10] OK   swap line 2 SFG120 — Apple Pulp -> SFG220 — Mango Pulp
+[13:09:13] OK   swap line 3 SFG120 — Apple Pulp -> SFG220 — Mango Pulp
+[13:09:15] OK   swap line 8 SFG131 — Recipe Mix - Apple -> SFG231 — Recipe Mix - Mango
+[13:09:16] OK   qty line 3 SFG220 — Mango Pulp: 400 -> 410
+[13:09:24] debug bundle saved: runs/20261201_130853/debug01_delete_line*
+[13:09:24] Stopped because: needs you (auto mode stops here): Line 4 (RM079 — Sugar) is still there after Delete. Delete it yourself, then continue.

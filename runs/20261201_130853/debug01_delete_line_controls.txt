@@ -1,0 +1,33 @@
+tag | role/type | text | label | value | state
+button | submit | Save |  |  | 
+input | text |  | Item | SFG234 — Leather Bites - Mango | 
+input | text |  | Code | BOM-001-M-Bites | 
+input | text |  | Name | MANGO BITES | 
+input | text |  | Version | 2 drum | 
+input | text |  | Base qty | 84 | 
+input | checkbox |  | Default | on | 
+input | checkbox |  | Active | on | 
+button | submit | Add component |  |  | 
+th |  | Line |  |  | 
+th |  | Role |  |  | 
+th |  | Component |  |  | 
+th |  | Qty |  |  | 
+th |  | Unit |  |  | 
+th |  |  |  |  | 
+button | submit |  |  |  | 
+button | submit |  |  |  | 
+button | submit |  |  |  | 
+button | submit |  |  |  | 
+button | submit | Add component |  |  | 
+th |  | Line |  |  | 
+th |  | Role |  |  | 
+th |  | Component |  |  | 
+th |  | Qty |  |  | 
+th |  | Unit |  |  | 
+th |  |  |  |  | 
+button | submit |  |  |  | 
+button | submit |  |  |  | 
+button | submit |  |  |  | 
+button | submit |  |  |  | 
+button | submit |  |  |  | 
+button | submit |  |  |  | 

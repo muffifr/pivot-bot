@@ -204,6 +204,26 @@ def edit_button(row):
     return row.locator("button").first        # pencil comes before the delete icon
 
 
+def delete_button(row):
+    b = row.get_by_role("button", name=re.compile(r"delete|remove", re.I))
+    if b.count():
+        return b.first
+    return row.locator("button").last         # bin icon comes after the pencil
+
+
+def confirm_delete(page):
+    """If Pivot asks 'are you sure?', press its Delete / Yes button."""
+    dlg = E.dialog(page)
+    try:
+        dlg.wait_for(state="visible", timeout=3000)
+    except Exception:
+        return
+    b = dlg.get_by_role("button", name=re.compile(r"^\s*(delete|remove|yes|confirm|ok)\b", re.I))
+    if b.count():
+        b.first.click()
+        E.until(lambda: not dlg.is_visible(), 5)
+
+
 def ask_qty(run, text, old):
     while True:
         a = run.io.ask("text", text, [("keep", f"Keep {old}")] if old not in ("", None) else [], allow_text=True,
@@ -374,10 +394,22 @@ def make_bom(page, args, req, auto, io=None):
             run.warnings.append("no MIXING step found: no quantities asked")
         for s in mix[:1]:
             for r in [x for x in s["rows"] if x["role"].lower().startswith("input")]:
-                q = ask_qty(run, f"{s['header']}: quantity of {r['comp']} ({r['unit']})?  Now: {r['qty']}", r["qty"])
+                q = ask_qty(run, f"{s['header']}: quantity of {r['comp']} ({r['unit']})?  Now: {r['qty']}\n"
+                            f"(0 = remove it from the BOM)", r["qty"])
                 if q is None or to_number(q) == to_number(r["qty"]):
                     continue
                 row = row_locator(page, s["table"], r["line"])
+                if to_number(q) == 0:                  # 0 = take this input out of the BOM
+                    delete_button(row).click()
+                    confirm_delete(page)
+                    if not E.until(lambda: not any(str(x["line"]) == str(r["line"]) for sec in scan(page)
+                                                   if sec["sec"] == s["sec"] for x in sec["rows"]), 8):
+                        run.manual(page, "delete_line", f"Line {r['line']} ({r['comp']}) is still there after Delete. "
+                                   f"Delete it yourself, then continue.")
+                    changed.append(f"removed {r['comp']}")
+                    run.ok(f"removed line {r['line']}", r["comp"])
+                    E.nap(0.5)
+                    continue
                 edit_button(row).click()
                 dlg = E.dialog(page)
                 dlg.wait_for(state="visible", timeout=10000)
