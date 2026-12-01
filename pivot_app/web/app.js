@@ -125,6 +125,10 @@ App.on('alert', ev => {
   if (!Sound.on || (ev.at && Date.now() / 1000 - ev.at > 15)) return;   // old events replayed on reconnect: stay quiet
   Sound.play();
 });
+App.on('clipboard', ev => {
+  if (ev.ok) App.toast(`Debug files copied (${ev.files.length}): paste them into the chat with Ctrl+V`, 7000);
+  else App.toast('Could not copy the debug files: ' + ev.error + (ev.folder ? ' (they are in ' + ev.folder + ')' : ''), 8000);
+});
 $('#btn-open').onclick = async () => { const r = await App.api('/api/open_browser', {}); if (r.ok === false) App.toast(r.error); else App.toast('Opening the Pivot browser...'); };
 $('#btn-stop').onclick = () => App.api('/api/stop', {});
 $('#btn-force').onclick = async () => {
@@ -339,6 +343,7 @@ function renderRun(view) {
       h('button', { class: 'btn', onclick: async () => { await navigator.clipboard.writeText(reportText()); App.toast('Report copied: paste it to Claude'); } }, 'Copy report'),
       h('button', { class: 'btn', onclick: () => App.api('/api/open_folder', { id: App.state.last_result && App.state.last_result.run_dir ? App.state.last_result.run_dir.split(/[\\/]/).pop() : '' }) }, 'Open run folder'),
       h('button', { class: 'btn', onclick: () => App.api('/api/probe', {}) }, 'Snapshot screen'),
+      h('button', { class: 'btn', title: 'Copies the newest debug files of the last run, ready to paste (Ctrl+V) into a chat', onclick: () => App.api('/api/copy_debug', {}) }, 'Copy debug files'),
       h('button', { class: 'btn', onclick: () => { App.logLines = []; log.innerHTML = ''; } }, 'Clear log')), log);
   const chips = {}, st = {};
   const total = () => (App.lastPlan ? App.lastPlan.ops.filter(o => o.action === 'run').length : 7) || 1;

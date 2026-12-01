@@ -217,6 +217,11 @@ class Core:
             elif ev.get("state") in ("finished", "error"):
                 self.close_pending()
                 self.state.update(job="idle", last_result=ev)
+                if ev.get("run_dir"):
+                    self.last_run_dir = ev["run_dir"]
+                stp = str(ev.get("stopped") or "")
+                if ev.get("state") == "finished" and stp and not re.match(r"(finished|stopped by you)", stp, re.I):
+                    threading.Thread(target=lambda d=ev.get("run_dir"): self.publish(copy_debug(d)), daemon=True).start()
         elif t == "ask":
             self.state["pending_ask"] = ev
         elif t == "ask_closed":
@@ -469,6 +474,55 @@ def api_force_stop(q, body):
 def api_goto(q, body):
     CORE.send({"cmd": "goto", "url": body.get("url", "")})
     return {"ok": True}
+
+
+# ----------------------------------------------------------------------------- debug files -> clipboard
+
+def debug_files(run_dir) -> list:
+    """The newest debug bundle of a run (screenshot, page, controls) + its run.log."""
+    d = Path(run_dir) if run_dir else None
+    if d is not None and not d.is_absolute():
+        d = DATA / d
+    if d is None or not d.is_dir():
+        return []
+    bundles = sorted({re.match(r"(debug\d+)", f.name).group(1) for f in d.glob("debug*") if re.match(r"debug\d+", f.name)})
+    files = sorted(d.glob(bundles[-1] + "*")) if bundles else []
+    if (d / "run.log").exists():
+        files.append(d / "run.log")
+    return files
+
+
+def copy_files_to_clipboard(files) -> str:
+    """Put the files on the clipboard (Windows), ready to paste into a chat. Returns '' or the reason it failed."""
+    if os.name != "nt":
+        return "copying files to the clipboard only works on Windows"
+    paths = ",".join("'" + str(f).replace("'", "''") + "'" for f in files)
+    r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", f"Set-Clipboard -Path {paths}"],
+                       capture_output=True, text=True, timeout=30, **NOWIN)
+    return "" if r.returncode == 0 else (r.stderr or "PowerShell failed").strip()[:300]
+
+
+def copy_debug(run_dir) -> dict:
+    files = debug_files(run_dir)
+    if not files:
+        return {"type": "clipboard", "ok": False, "error": "no debug files for this run"}
+    try:
+        err = copy_files_to_clipboard(files)
+    except Exception as e:
+        err = str(e)
+    return {"type": "clipboard", "ok": not err, "error": err, "files": [f.name for f in files],
+            "folder": str(files[0].parent)}
+
+
+@route("POST", "/api/copy_debug")
+def api_copy_debug(q, body):
+    d = body.get("run_dir") or getattr(CORE, "last_run_dir", None)
+    if not d:
+        runs = sorted((DATA / "runs").glob("*"), key=lambda p: p.stat().st_mtime) if (DATA / "runs").exists() else []
+        d = str(runs[-1]) if runs else None
+    ev = copy_debug(d)
+    CORE.publish(ev)
+    return {"ok": ev["ok"], "error": ev.get("error", "")}
 
 
 @route("POST", "/api/probe")
