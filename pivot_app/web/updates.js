@@ -49,6 +49,7 @@ App.addTab({ id: 'updates', title: 'Updates', icon: 'updates', render(view) {
     res.replaceChildren(h('div', { class: 'hint' }, 'Checking...'));
     const r = await App.api('/api/update/check', {});
     if (!r.ok) { res.replaceChildren(h('div', { class: 'err' }, r.error)); return; }
+    App.markUpdate(!!r.available);
     if (!r.available) { res.replaceChildren(h('div', { class: 'banner ok' }, svg('ok'), h('span', {}, `You are up to date (v${r.current}).`))); return; }
     res.replaceChildren(h('div', { class: 'banner stop' }, svg('updates'), h('span', {}, `Update available: v${r.latest} (you have v${r.current}).`)),
       r.notes ? h('pre', { style: 'white-space:pre-wrap;margin:6px 0 10px' }, r.notes) : '',
@@ -62,6 +63,6 @@ App.addTab({ id: 'updates', title: 'Updates', icon: 'updates', render(view) {
 (async () => {
   await new Promise(r => setTimeout(r, 2500));
   try { const s = await App.api('/api/settings'); if (!s.update_url || s.auto_check === false) return;
-    const r = await App.api('/api/update/check', {}); if (r.ok && r.available) banner(`Update available: v${r.latest}. Click to review.`, () => { App.show('updates'); App.tabs.updates.check(false); }); } catch (e) {}
+    const r = await App.api('/api/update/check', {}); if (r.ok && r.available) App.markUpdate(true); banner(`Update available: v${r.latest}. Click to review.`, () => { App.show('updates'); App.tabs.updates.check(false); }); } catch (e) {}
 })();
 })();

@@ -20,7 +20,7 @@ async function start() {
   if (!r.ok) return App.toast(r.error, 6000);
   App.show('run');
 }
-App.addTab({ id: 'boms', title: 'BOMs', icon: 'flow', after: 'items', onShow: gate, render(view) {
+App.addTab({ id: 'boms', title: 'BOMs', icon: 'boms', after: 'items', onShow: gate, render(view) {
   view.append(h('div', { class: 'card', style: 'max-width:760px' }, h('h3', {}, 'New BOM for another flavour', h('small', {}, 'duplicates a BOM in Pivot and edits the copy')),
     field('Base BOM (code or name)', 'base', 'e.g. BOM-001-A-Bites', 'The BOM to copy. The original is never changed: Pivot\'s Duplicate makes an unsaved copy.'),
     h('div', { class: 'two' }, field('New flavour', 'flavour', 'e.g. Mango'), field('New BOM code', 'code', 'e.g. BOM-001-M-Bites')),

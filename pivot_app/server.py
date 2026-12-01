@@ -587,14 +587,32 @@ def api_tpl_delete(q, body):
 def api_runs(q, body):
     root = DATA / "runs"
     out = []
-    for d in sorted(root.glob("*"), reverse=True)[:60] if root.exists() else []:
+    for d in sorted(root.glob("*"), reverse=True)[:120] if root.exists() else []:
         log = d / "run.log"
-        tail = ""
+        lines = []
         if log.exists():
             lines = [l for l in log.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
-            tail = lines[-1][:160] if lines else ""
-        out.append({"id": d.name, "debug_files": len(list(d.glob("debug*"))), "tail": tail})
+        dbg = [f.name for f in d.glob("debug*")]
+        if not lines and not dbg:
+            continue                                  # e.g. a calendar sync that went fine: nothing to show
+        out.append({"id": d.name, "kind": run_kind(lines, dbg), "debug_files": len(dbg),
+                    "tail": lines[-1][:160] if lines else ""})
+        if len(out) >= 60:
+            break
     return out
+
+
+def run_kind(lines, debug_names) -> str:
+    text = "\n".join(lines[:5])
+    if re.search(r"Creating \d+ item\(s\)", text):
+        return "items"
+    if "New BOM for" in text:
+        return "bom"
+    if any(re.search(r"sync_list|details_", n) for n in debug_names):
+        return "sync"
+    if any("probe" in n for n in debug_names) and all("debug bundle saved" in l for l in lines):
+        return "snapshot"
+    return "wo"
 
 
 @route("GET", "/api/runs/log")

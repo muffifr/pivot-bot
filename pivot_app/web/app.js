@@ -21,6 +21,7 @@ const DEFAULT_PROCS = OPS.map(([key, name]) => ({ key, name, optional: ['drying_
 const procs = () => App.config.processes;
 const slug = s => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 const ICONS = {
+  boms: '<path d="M4 4h6v6H4z"/><path d="M14 5h6M14 9h4M4 14h6v6H4z"/><path d="M14 15h6M14 19h4"/>',
   items: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
   flow: '<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="9" y="15" width="6" height="6" rx="1"/><path d="M9 6h6M6 9v3a3 3 0 0 0 3 3M18 9v3a3 3 0 0 1-3 3"/>',
   rules: '<rect x="1" y="5" width="22" height="14" rx="7"/><circle cx="16" cy="12" r="3"/>',
@@ -47,6 +48,36 @@ function svg(name) {
   return w.firstChild;
 }
 
+/* ---------- sidebar groups (tabs not listed here, e.g. from plugins, go under "More") ---------- */
+const SIDE_GROUPS = [
+  { title: '', ids: ['run', 'history'] },
+  { title: 'Work orders', ids: ['new', 'calendar', 'templates'] },
+  { title: 'Make in Pivot', ids: ['items', 'boms'] },
+  { title: 'More', ids: [] },
+  { title: 'Setup', ids: ['processes', 'rules', 'settings', 'updates'], fold: true },
+];
+let foldShut = (() => { try { return localStorage.getItem('pivot_setup_open') !== '1'; } catch (e) { return true; } })();
+function setFold(shut) {
+  foldShut = shut; try { localStorage.setItem('pivot_setup_open', shut ? '0' : '1'); } catch (e) {}
+  const g = document.querySelector('#tabs .side-group.fold'); if (g) { g.classList.toggle('shut', shut); if (!shut) setTimeout(() => g.scrollIntoView({ block: 'end', behavior: 'smooth' }), 30); }
+}
+function arrangeTabs() {
+  const nav = document.querySelector('#tabs'), known = new Set(SIDE_GROUPS.flatMap(g => g.ids));
+  const groups = SIDE_GROUPS.map(g => ({ ...g, ids: g.title === 'More' ? Object.keys(App.tabs).filter(id => !known.has(id)) : g.ids.filter(id => App.tabs[id]) }));
+  const kids = [];
+  for (const g of groups) {
+    if (!g.ids.length) continue;
+    const box = h('div', { class: 'side-group' + (g.fold ? ' fold' + (foldShut ? ' shut' : '') : '') });
+    if (g.fold) box.append(h('button', { class: 'side-head', onclick: () => setFold(!foldShut) }, h('span', {}, g.title), h('span', { class: 'side-dot', id: 'setup-dot' }), h('span', { class: 'chev' }, '▾')));
+    else if (g.title) box.append(h('div', { class: 'side-head' }, h('span', {}, g.title)));
+    const list = h('div', { class: 'side-list' }); g.ids.forEach(id => list.append(App.tabs[id].btn)); box.append(list);
+    if (g.fold) kids.push(h('div', { class: 'side-sep' }));
+    kids.push(box);
+  }
+  nav.replaceChildren(...kids);
+  if (App.updateDot) App.markUpdate(true);
+}
+
 const App = {
   token: window.PIVOT_TOKEN, state: {}, handlers: {}, tabs: {}, OPS, logLines: [], plan: null, config: { processes: DEFAULT_PROCS, rules: [] },
   async api(path, body) {
@@ -67,6 +98,7 @@ const App = {
       document.body.append(bg);
     });
   },
+  markUpdate(on) { this.updateDot = on; const d = document.querySelector('#setup-dot'); if (d) d.classList.toggle('on', on); const b = this.tabs.updates && this.tabs.updates.btn; if (b) b.classList.toggle('has-dot', on); },
   mode() { return $('input[name=mode]:checked').value; },
   addTab({ id, title, render, onShow, icon, after }) {
     const btn = h('button', { onclick: () => App.show(id) }, svg(icon || id), h('span', {}, title));
@@ -75,8 +107,10 @@ const App = {
     $('#views').append(view);
     this.tabs[id] = { btn, view, onShow, title };
     render(view);
+    clearTimeout(this._arr); this._arr = setTimeout(arrangeTabs, 0);
   },
   show(id) {
+    if (SIDE_GROUPS.find(g => g.fold && g.ids.includes(id))) setFold(false);   // opening a Setup tab unfolds Setup
     for (const [k, t] of Object.entries(this.tabs)) { t.btn.classList.toggle('active', k === id); t.view.classList.toggle('active', k === id); }
     $('#page-title').textContent = this.tabs[id].title; document.title = 'Pivot Bot - ' + this.tabs[id].title;
     this.tabs[id].onShow && this.tabs[id].onShow();
@@ -399,10 +433,18 @@ App.addTab({ id: 'templates', title: 'Templates', render(view) {
 App.addTab({ id: 'history', title: 'History', render(view) {
   const list = h('div', { class: 'list' }), logv = h('pre', { class: 'logview', style: 'display:none' });
   view.append(h('div', { class: 'card' }, h('h3', {}, 'Past runs', h('small', {}, 'each run saves a log and debug files')), h('div', { style: 'margin-bottom:8px' }, h('button', { class: 'btn small', onclick: () => App.api('/api/open_folder', {}) }, 'Open data folder')), list, logv));
+  const KINDS = { wo: 'Work order', items: 'Items', bom: 'BOM', sync: 'Sync', snapshot: 'Snapshot' };
+  let filt = '', runs = [];
+  const chips = h('div', { class: 'toolbar', style: 'margin:4px 0 6px' });
+  view.querySelector('.card').insertBefore(chips, view.querySelector('.card .list'));
+  const when = id => { const m = id.match(/^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/); return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}` : id; };
   const draw = async () => {
-    const t = await App.api('/api/runs'); list.innerHTML = '';
+    runs = await App.api('/api/runs');
+    chips.replaceChildren(...[['', 'All'], ...Object.entries(KINDS)].map(([k, l]) => h('button', { class: 'btn small' + (filt === k ? ' primary' : ''), onclick: () => { filt = k; draw(); } },
+      l + (k ? ` (${runs.filter(x => x.kind === k).length})` : ''))));
+    const t = runs.filter(x => !filt || x.kind === filt); list.innerHTML = '';
     if (!t.length) list.append(h('div', { class: 'empty' }, svg('inbox'), 'No runs yet.'));
-    t.forEach(x => list.append(h('div', { class: 'item' }, h('div', { class: 'grow' }, x.id, h('small', {}, x.tail + (x.debug_files ? '   (' + x.debug_files + ' debug files)' : ''))),
+    t.forEach(x => list.append(h('div', { class: 'item' }, h('span', { class: 'chip kind-' + x.kind }, KINDS[x.kind] || x.kind), h('div', { class: 'grow' }, when(x.id), h('small', {}, x.tail + (x.debug_files ? '   (' + x.debug_files + ' debug files)' : ''))),
       h('button', { class: 'btn small', onclick: async () => { const r = await App.api('/api/runs/log?id=' + encodeURIComponent(x.id)); logv.style.display = ''; logv.textContent = r.text; } }, 'View log'),
       h('button', { class: 'btn small', onclick: () => App.api('/api/open_folder', { id: x.id }) }, 'Open folder'))));
   };
