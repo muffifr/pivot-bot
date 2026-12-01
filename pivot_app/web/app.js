@@ -238,7 +238,7 @@ function renderNew(view) {
   const left = h('div', {},
     h('div', { class: 'card' }, h('h3', {}, 'Work order'),
       field('Production item', 'item', { placeholder: 'e.g. SFG037 (code or full name)' }),
-      field('BOM', 'bom', { placeholder: 'blank = choose from Pivot\'s BOM list' }, 'Blank: if Pivot offers several BOMs the bot shows a numbered list to choose from (Ask mode). Auto mode keeps Pivot\'s default.'),
+      field('BOM', 'bom', { placeholder: 'blank = choose from Pivot\'s BOM list' }, 'Blank: if Pivot offers several BOMs the bot shows a numbered list to choose from (in Auto mode too).'),
       h('div', { class: 'two' },
         h('label', { class: 'field' }, h('span', {}, 'Document date'), h('div', { style: 'display:flex;gap:6px' }, dateIn, h('button', { class: 'btn small', onclick: () => { UI.date = new Date().toISOString().slice(0, 10); dateIn.value = UI.date; save(); } }, 'Today'))),
         field('Planned quantity', 'qty', { type: 'number', placeholder: 'blank = scaled by drums' }, 'Blank: the BOM quantity is scaled by drums entered / drums the BOM is for.'))),
@@ -265,7 +265,7 @@ function renderNew(view) {
   const resumeBtn = h('button', { class: 'btn', id: 'btn-resume', onclick: () => go('resume') }, 'Resume open work order');
   const right = h('div', { class: 'preview' }, h('div', { class: 'card' }, h('h3', {}, 'Plan', h('small', {}, 'what the bot will do')), h('div', { id: 'plan-box' }, 'Fill in the form...'),
     h('div', { style: 'display:flex;gap:8px;margin-top:12px;flex-wrap:wrap' }, startBtn, resumeBtn),
-    h('div', { class: 'hint' }, 'New: create a blank work order in the Pivot browser first and leave it open. Resume: open the released work order first.')));
+    h('div', { class: 'hint' }, 'New: the bot opens a new work order in Pivot by itself. Resume: open the released work order first.')));
   view.append(h('div', { class: 'grid' }, left, right));
   if (!renderNew.bound) { App.on('state', gate); renderNew.bound = true; } gate();
 }

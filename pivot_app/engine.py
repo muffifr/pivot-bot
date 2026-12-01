@@ -306,7 +306,7 @@ def build_plan(d: dict) -> dict:
 def show_plan(plan: dict):
     print("\n================ PLAN ================")
     print(f"Production item : {plan['item']}")
-    print(f"BOM             : {plan['bom'] or 'not given: you pick from a numbered list if Pivot has several (auto mode keeps Pivot default)'}")
+    print(f"BOM             : {plan['bom'] or 'not given: you pick from a numbered list if Pivot has several (auto mode asks too)'}")
     print(f"Document date   : {plan['date'].strftime('%d %b %Y')}   (typed into the form as {plan['date'].isoformat()})")
     print(f"Planned qty     : {fmt(plan['qty']) if plan['qty'] else plan['qty_note']}")
     print(f"Locations       : {LOCATION} (receipt and floor)")
@@ -769,15 +769,11 @@ def choose_default_bom(page, run):
         return
     mark = lambda t: t + ("   (Pivot default)" if current and same(t, current) else "")
     listing = "\n".join(f"  {n}) {mark(t)}" for n, t in enumerate(names, 1))
-    if run.auto:
-        if current:
-            close_list()
-            run.warnings.append(f"BOM line was blank: kept Pivot's default '{current}' ({len(names)} BOMs exist; "
-                                f"auto mode does not ask)")
-            run.log("NOTE: " + run.warnings[-1])
-            return
+    # several BOMs: always ask, in auto mode too (the BOM decides quantities and rules)
+    if isinstance(run.io, ConsoleIO) and run.auto and not sys.stdin.isatty():
         run.manual(page, "bom_choice", f"The BOM line is empty and Pivot has {len(names)} BOMs:\n{listing}\n"
                    f"Put the BOM you want on the BOM line of your data file.")
+    run.log(f"BOM line is blank and Pivot has {len(names)} BOMs: asking you")
     a = run.io.ask("choice", f"Which BOM? Pivot has {len(names)} options for this item.",
                    [(str(n), mark(t)) for n, t in enumerate(names, 1)] + [("q", "Stop here")])
     if a == "q":
@@ -1372,6 +1368,30 @@ def is_blank_form(page) -> bool:
     return "draft" in status and not item
 
 
+def new_form_url(args) -> str:
+    return (getattr(args, "work_orders_url", "") or DEFAULT_WO_URL).rstrip("/") + "/new"
+
+
+def open_new_form(page, run, args):
+    """Go straight to Pivot's 'new work order' page and wait for the blank Draft form."""
+    url = new_form_url(args)
+    for attempt in range(3):
+        run.log(f"opening a new work order: {url}")
+        page.goto(url)
+        try:
+            page.wait_for_load_state("networkidle", timeout=15000)
+        except Exception:
+            pass
+        if until(lambda: is_blank_form(page), 30):
+            run.ok("new work order form open")
+            return
+        if attempt < 2:
+            run.manual(page, "new_form", f"The blank work order form did not appear at {url}. If Pivot asks you to "
+                       f"log in, log in, then continue (the bot opens the page again).")
+    run.stopped = f"the blank work order form did not appear at {url}"
+    raise Quit()
+
+
 def execute(page, args, plan, resume, auto, io=None):
     """One full job on the page that is open. Returns the Run."""
     run = Run(args, auto, io)
@@ -1384,9 +1404,7 @@ def execute(page, args, plan, resume, auto, io=None):
             run.docno = m.group(0) if m else run.docno
             apply_bom_name(run, plan, bom_text(page))
         else:
-            if not is_blank_form(page):
-                run.stopped = "this is not a blank Draft work order form: create a new work order and leave it open"
-                raise Quit()
+            open_new_form(page, run, args)
             fill_header(page, run, plan)
             print("\nHeader as it is on screen:")
             for k, v in header_summary(page, plan).items():

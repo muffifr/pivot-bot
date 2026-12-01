@@ -84,7 +84,7 @@ Doing it by hand instead:
 
 ## Using it
 1. Click **Open Pivot browser** (top right), log into Pivot there (it remembers you).
-2. In Pivot create a blank work order and leave it open (or open the released one if you want to Resume).
+2. New: nothing to prepare, the bot opens Pivot's new work order page (/production/workorder/new) itself. Resume: open the released work order first.
 3. Fill in the form on **New work order**. The **Plan** on the right updates as you type and shows exactly what the bot will
    do, including warnings. Start stays disabled until the plan is valid and the browser is open.
 4. Pick **Ask me** or **Auto** (top bar), then **Start new work order** or **Resume open work order**.
