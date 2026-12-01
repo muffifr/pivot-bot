@@ -16,7 +16,7 @@ function gate() {
   const b = $('#cal-sync'); if (!b) return;
   const ok = App.state.browser && App.state.job !== 'running' && syncState !== 'running';
   b.disabled = !ok; b.title = ok ? '' : (App.state.browser ? 'Busy' : 'Open the Pivot browser first');
-  const d = $('#cal-steps'); if (d) d.disabled = !ok;
+  const d = $('#cal-steps'); if (d) { d.disabled = !ok; d.title = b.title; }
 }
 function draw() {
   if (!root) return;
@@ -54,7 +54,8 @@ function draw() {
     list.sort((a, b) => a.doc.localeCompare(b.doc)).forEach(it => right.append(h('div', { class: 'wo' },
       h('div', { class: 'wo-top' }, h('b', {}, it.doc), h('span', { class: 'chip ' + statusClass(it) }, it.status || '?')),
       h('div', { class: 'wo-item' }, it.item || '(item not read)'),
-      h('div', { class: 'wo-step' }, it.step ? ['Step: ', h('b', {}, it.step)] : h('span', { class: 'hint' }, 'Step not loaded yet (use "Load steps for this day")')),
+      h('div', { class: 'wo-step' }, it.step_error ? h('span', { class: 'err' }, 'Could not load steps: ' + it.step_error)
+        : it.step ? ['Step: ', h('b', {}, it.step)] : h('span', { class: 'hint' }, 'Step not loaded yet (use "Load steps for this day")')),
       it.ops && it.ops.length ? h('div', { class: 'ops mini' }, it.ops.map(o => h('span', { class: 'chip ' + (o.status === 'completed' ? 'done' : o.status === 'skipped' ? 'skip' : /setup|progress|running/.test(o.status) ? 'active' : ''), title: o.status }, o.name))) : '',
       h('div', { class: 'src' }, [it.bom, it.qty ? 'qty ' + it.qty : '', it.source === 'bot' ? 'entered by the app' : ''].filter(Boolean).join('  -  ')))));
   }

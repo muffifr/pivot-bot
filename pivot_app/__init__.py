@@ -1,2 +1,2 @@
 """Pivot bot: engine (engine.py), worker, local web app (server.py)."""
-__version__ = "2.3.3"
+__version__ = "2.3.4"

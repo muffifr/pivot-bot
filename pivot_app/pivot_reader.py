@@ -152,9 +152,11 @@ def current_step(ops):
 def locate_row(page, doc, log, max_pages=80):
     for _ in range(max_pages):
         E.check_stop()
-        row = page.locator("tbody tr", has_text=doc)
-        if row.count():
-            return row.first
+        # a cell must equal the number exactly: "WO-2026-1" must not pick the row of "WO-2026-12"
+        i = page.evaluate("""d => [...document.querySelectorAll('tbody tr')].findIndex(r => r.offsetParent !== null &&
+            [...r.querySelectorAll('td')].some(c => c.innerText.trim() === d))""", doc)
+        if i >= 0:
+            return page.locator("tbody tr").nth(i)
         nb = next_button(page)
         if nb is None or not nb.is_enabled() or nb.get_attribute("disabled") is not None:
             return None
@@ -169,15 +171,17 @@ def read_details(page, doc, wo_url, log):
     row = locate_row(page, doc, log)
     if row is None:
         raise ReaderError(f"{doc} was not found in the Work Orders list.")
+    row_text = row.inner_text()
     row.click()
     settle(page, 0.5)
     if not E.until(lambda: page.get_by_role("button", name=re.compile(r"OP-\d+")).count() > 0, 20):
-        raise ReaderError(f"{doc}: its steps did not appear.")
+        if re.search(r"\bdraft\b", row_text, re.I) or re.search(r"\bdraft\b", E.read_field(page, "Status"), re.I):
+            return {"ops": [], "step": "No steps yet (Draft)"}
+        raise ReaderError(f"its steps (OP-01, OP-02 ...) did not appear after opening it")
     ops = []
     btns = page.get_by_role("button", name=re.compile(r"OP-\d+"))
     for i in range(btns.count()):
         o = parse_op(btns.nth(i).inner_text())
         if o:
             ops.append(o)
-    status = re.sub(r"^\s*Status\s*", "", E.read_field(page, "Status"), flags=re.I).strip()
-    return {"ops": ops, "step": current_step(ops), "status": status}
+    return {"ops": ops, "step": current_step(ops)}

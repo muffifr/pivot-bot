@@ -256,6 +256,7 @@ def sync_details(msg):
     dbg = E.Run(args, False, JsonIO())
     docs = msg.get("docs") or []
     page = None
+    failed = []
     try:
         page = _in_new_tab()
         for n, doc in enumerate(docs, 1):
@@ -269,8 +270,14 @@ def sync_details(msg):
                     dbg.debug(page, f"details_{doc}")
                 except Exception:
                     pass
-                send(type="sync", state="running", text=f"{doc}: {e}")
-        send(type="sync", state="done", text=f"Steps loaded for {len(docs)} work order(s)")
+                failed.append(doc)
+                send(type="sync_details", doc=doc, details={"error": str(e) or type(e).__name__})
+        ok = len(docs) - len(failed)
+        if failed:
+            send(type="sync", state="error", text=f"Steps loaded for {ok} of {len(docs)} work order(s). Failed: "
+                 f"{', '.join(failed)} (reason on each card; page snapshots saved in {dbg.dir})")
+        else:
+            send(type="sync", state="done", text=f"Steps loaded for {len(docs)} work order(s)")
     except E.Quit:
         send(type="sync", state="error", text="Stopped.")
     except Exception as e:

@@ -99,6 +99,7 @@ class Store:
                 if old.get("status") != new.get("status"):
                     new.pop("step", None)           # status moved: the step we knew is stale
                     new.pop("ops", None)
+                    new.pop("step_error", None)
                 self.data["items"][doc] = new
                 n += 1
             if sync:
@@ -111,9 +112,13 @@ class Store:
             it = self.data["items"].get(doc)
             if not it:
                 return
-            for k in ("ops", "step", "status"):
-                if details.get(k):
-                    it[k] = details[k]
+            if details.get("error"):
+                it["step_error"] = details["error"]
+            else:
+                for k in ("ops", "step"):
+                    if k in details:
+                        it[k] = details[k]
+                it.pop("step_error", None)
             it["details_at"] = time.strftime("%Y-%m-%d %H:%M")
             self.save()
 
