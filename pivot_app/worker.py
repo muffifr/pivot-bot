@@ -226,8 +226,8 @@ def sync_list(msg):
         R.open_work_orders(page, args.work_orders_url, _sync_log)
         raw, cols, total = R.read_list(page, _sync_log)
         recs, undated, order = R.to_records(raw)
-        send(type="sync_rows", rows=recs, source="pivot")
         short = bool(total and len({r["doc"] for r in recs}) < total)
+        send(type="sync_rows", rows=recs, source="pivot", complete=bool(recs) and not short)
         send(type="sync", state="error" if short else "done", count=len(recs), undated=undated, order=order,
              text=f"Read {len(recs)} work orders from Pivot" + (f" (Pivot says {total}: some were missed, sync again)" if short else "")
              + (f" ({undated} without a readable date)" if undated else ""))

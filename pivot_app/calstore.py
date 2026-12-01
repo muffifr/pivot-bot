@@ -95,6 +95,8 @@ class Store:
                     if r.get(k) not in (None, ""):
                         new[k] = r[k]
                 new["doc"], new["source"] = doc, source
+                if source == "bot":
+                    new["by_bot"] = True            # stays set, even once the Pivot list shows it
                 new["seen"] = time.strftime("%Y-%m-%d %H:%M")
                 if old.get("status") != new.get("status"):
                     new.pop("step", None)           # status moved: the step we knew is stale
@@ -109,6 +111,24 @@ class Store:
                 self.data["last_sync"] = time.strftime("%Y-%m-%d %H:%M")
             self.save()
         return n
+
+    def prune_bot_missing(self, seen_docs, min_date=None, max_date=None):
+        """After a COMPLETE sync: drop work orders the bot entered that Pivot's list no longer shows (deleted in Pivot).
+        Only within the list's date range (the list may show one financial year only). Returns the removed docs."""
+        seen = {d.strip() for d in seen_docs if d}
+        gone = []
+        with self.lock:
+            for doc, it in list(self.data["items"].items()):
+                d = it.get("date")
+                if not it.get("by_bot") or doc in seen or not d:
+                    continue
+                if (min_date and d < min_date) or (max_date and d > max_date):
+                    continue
+                del self.data["items"][doc]
+                gone.append(doc)
+            if gone:
+                self.save()
+        return gone
 
     def set_details(self, doc, details: dict):
         with self.lock:
