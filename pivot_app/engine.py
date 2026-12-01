@@ -552,6 +552,9 @@ def until(fn, timeout=15.0, every=0.4):
 class ConsoleIO:
     """Asks the human on the terminal. The web app uses its own IO (see worker.py)."""
 
+    def alert(self, kind, text=""):
+        print("\a", end="", flush=True)          # terminal bell
+
     def ask(self, kind, text, choices=None, allow_text=False):
         print("\n>>> " + text)
         for v, label in (choices or []):
@@ -618,6 +621,15 @@ class Run:
         except Exception:
             pass
         self.log(f"debug bundle saved: {base}*")
+
+    def alert(self, kind, text=""):
+        """Make a sound in the app (e.g. on every materials check). Never fails the run."""
+        try:
+            fn = getattr(self.io, "alert", None)
+            if fn:
+                fn(kind, text)
+        except Exception:
+            pass
 
     def confirm(self, question) -> bool:
         if self.yes:
@@ -1139,6 +1151,7 @@ def run_operation(page, run, op, prev):
             set_chained_inputs(page, run, card, prev, op)
         t0 = time.time()
         while not start_run().is_visible():
+            run.alert("materials", f"{run.docno} {op['code']} {op['name']}: materials not approved yet")
             if req().is_visible():
                 req().click()
                 confirm_dialog(page, run, f"request_{op['key']}", wait=3)

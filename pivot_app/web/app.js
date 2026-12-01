@@ -96,6 +96,34 @@ function updateHeader() {
   $('#btn-open').textContent = s.browser ? 'Pivot browser is open' : 'Open Pivot browser';
   App.emit('state', s);
 }
+// ---- loud sound on every materials check (toggle in the top bar; saved in settings)
+const Sound = {
+  on: true, ctx: null,
+  unlock() { try { this.ctx ||= new (window.AudioContext || window.webkitAudioContext)(); if (this.ctx.state === 'suspended') this.ctx.resume(); } catch (e) {} },
+  play() {
+    this.unlock(); const c = this.ctx; if (!c) return;
+    const t0 = c.currentTime + 0.05, out = c.createGain(); out.gain.value = 1; out.connect(c.destination);
+    for (let i = 0; i < 6; i++) {                       // 3 x two-tone alarm, about 1.8 s
+      const o = c.createOscillator(), g = c.createGain(), t = t0 + i * 0.3;
+      o.type = 'square'; o.frequency.value = i % 2 ? 660 : 990;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.9, t + 0.02);
+      g.gain.setValueAtTime(0.9, t + 0.24); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+      o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.3);
+    }
+  },
+  draw() { const b = $('#btn-sound'); if (b) { b.textContent = this.on ? '🔔 Sound on' : '🔕 Sound off'; b.classList.toggle('primary', this.on); } },
+};
+App.sound = Sound;
+document.addEventListener('pointerdown', () => Sound.unlock(), { once: true });   // browsers allow sound only after a click
+(async () => { try { const s = await App.api('/api/settings'); Sound.on = s.sound_alerts !== false; } catch (e) {} Sound.draw(); })();
+$('#btn-sound').onclick = async () => {
+  Sound.on = !Sound.on; Sound.draw(); if (Sound.on) Sound.play();
+  await App.api('/api/settings', { sound_alerts: Sound.on }); App.toast(Sound.on ? 'Sound on: plays on every materials check' : 'Sound off');
+};
+App.on('alert', ev => {
+  if (!Sound.on || (ev.at && Date.now() / 1000 - ev.at > 15)) return;   // old events replayed on reconnect: stay quiet
+  Sound.play();
+});
 $('#btn-open').onclick = async () => { const r = await App.api('/api/open_browser', {}); if (r.ok === false) App.toast(r.error); else App.toast('Opening the Pivot browser...'); };
 $('#btn-stop').onclick = () => App.api('/api/stop', {});
 $('#btn-force').onclick = async () => {

@@ -57,7 +57,7 @@ NOWIN = ({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else 
 DEFAULT_SETTINGS = {
     "url": E.DEFAULT_URL, "work_orders_url": E.DEFAULT_WO_URL, "location": E.LOCATION, "channel": "", "slow": 0,
     "wait_minutes": 60, "poll_seconds": 60, "sync_delay": 5, "default_mode": "ask", "headless": False,
-    "update_url": "", "auto_check": True,
+    "update_url": "", "auto_check": True, "sound_alerts": True,
 }
 
 

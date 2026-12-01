@@ -75,6 +75,9 @@ class JsonIO:
     def __init__(self):
         self.n = 0
 
+    def alert(self, kind, text=""):
+        send(type="alert", kind=kind, text=text, at=time.time())
+
     def ask(self, kind, text, choices=None, allow_text=False):
         self.n += 1
         qid = self.n
