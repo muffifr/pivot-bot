@@ -100,6 +100,9 @@ class Store:
                     new.pop("step", None)           # status moved: the step we knew is stale
                     new.pop("ops", None)
                     new.pop("step_error", None)
+                if r.get("step"):                   # the list's Stage column gives the step directly
+                    new["step"] = r["step"]
+                    new.pop("step_error", None)
                 self.data["items"][doc] = new
                 n += 1
             if sync:

@@ -22,6 +22,8 @@ COLS = {
     "status": re.compile(r"^status$", re.I),
     "qty": re.compile(r"planned\s*qty|^qty|quantity", re.I),
     "bom": re.compile(r"^bom", re.I),
+    "stage": re.compile(r"^(stage|current\s*(step|operation))$", re.I),
+    "progress": re.compile(r"^progress$", re.I),
 }
 STATE_WORDS = ["completed", "skipped", "on hold", "in setup", "in progress", "running", "pending"]
 
@@ -123,8 +125,17 @@ def to_records(raw_rows):
         if not iso:
             undated += 1
         out.append({"doc": r.get("doc", "").strip(), "date": iso, "item": r.get("item", ""), "status": r.get("status", ""),
-                    "qty": r.get("qty", ""), "bom": r.get("bom", "")})
+                    "qty": r.get("qty", ""), "bom": r.get("bom", ""), "step": stage_step(r.get("stage", ""), r.get("progress", ""))})
     return out, undated, order
+
+
+def stage_step(stage, progress=""):
+    """List's Stage cell 'OP-07 — CUTTING Pending' + Progress '7 / 9' -> 'Cutting - Pending (7/9)'."""
+    o = parse_op(stage)
+    if not o:
+        return ""
+    p = re.sub(r"\s+", "", progress or "")
+    return f"{o['name']} - {o['status'].capitalize()}" + (f" ({p})" if re.fullmatch(r"\d+/\d+", p) else "")
 
 
 def parse_op(text):
@@ -172,7 +183,8 @@ def read_details(page, doc, wo_url, log):
     if row is None:
         raise ReaderError(f"{doc} was not found in the Work Orders list.")
     row_text = row.inner_text()
-    row.click()
+    link = row.locator("a", has_text=doc)
+    (link.first if link.count() else row).click()
     settle(page, 0.5)
     if not E.until(lambda: page.get_by_role("button", name=re.compile(r"OP-\d+")).count() > 0, 20):
         if re.search(r"\bdraft\b", row_text, re.I) or re.search(r"\bdraft\b", E.read_field(page, "Status"), re.I):
