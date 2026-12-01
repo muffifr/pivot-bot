@@ -1,40 +1,45 @@
-# Publishes an update: runs when a tag like v2.3.3 is pushed (tools/release.py does that for you).
-# It builds pivot-app.zip + version.json and attaches both to a GitHub Release.
+# Publishes an update: runs when a push to main changes the version in pivot_app/__init__.py
+# (tools/release.py does that for you). If that version has no Release yet, it builds pivot-app.zip + version.json,
+# tags the commit vX.Y.Z and makes a GitHub Release with both files.
 # The app's update link is then:  https://github.com/OWNER/REPO/releases/latest/download/version.json
 name: Publish update
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths: ["pivot_app/__init__.py"]
+  workflow_dispatch:
 permissions:
   contents: write
+concurrency: release
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Check the tag matches the app version
+      - name: Read the version
+        id: v
         run: |
-          git fetch --tags --force
-          TAG="${GITHUB_REF_NAME}"
           VER=$(python3 -c "import re;print(re.search(r'__version__\s*=\s*\"([^\"]+)\"',open('pivot_app/__init__.py').read()).group(1))")
-          if [ "v$VER" != "$TAG" ]; then echo "::error::Tag $TAG but pivot_app/__init__.py says $VER"; exit 1; fi
-          git tag -l --format='%(contents)' "$TAG" | sed '/-----BEGIN PGP/,$d' > notes.txt
+          echo "tag=v$VER" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VER" >/dev/null 2>&1; then echo "v$VER is already released: nothing to do."; echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+          git log -1 --format=%b | sed '/^Co-Authored-By:/d;/^Claude-Session:/d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > notes.txt
           [ -s notes.txt ] || echo "Pivot Bot $VER" > notes.txt
       - name: Build pivot-app.zip
+        if: steps.v.outputs.skip != '1'
         run: |
           mkdir -p /tmp/pkg/pivot-app
           git archive HEAD | tar -x -C /tmp/pkg/pivot-app
           rm -rf /tmp/pkg/pivot-app/.github /tmp/pkg/pivot-app/.gitignore
           (cd /tmp/pkg && zip -qr -X "$GITHUB_WORKSPACE/pivot-app.zip" pivot-app)
       - name: Build version.json
+        if: steps.v.outputs.skip != '1'
         run: |
           python3 tools/make_version_json.py pivot-app.zip \
-            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/pivot-app.zip" \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${{ steps.v.outputs.tag }}/pivot-app.zip" \
             "$(cat notes.txt)"
           cat version.json
       - name: Create the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" pivot-app.zip version.json --title "Pivot Bot ${GITHUB_REF_NAME}" --notes-file notes.txt --latest
+        if: steps.v.outputs.skip != '1'
+        run: gh release create "${{ steps.v.outputs.tag }}" pivot-app.zip version.json --target "$GITHUB_SHA" --title "Pivot Bot ${{ steps.v.outputs.tag }}" --notes-file notes.txt --latest

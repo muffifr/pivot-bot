@@ -60,9 +60,9 @@ The **Calendar** tab shows a month view of your work orders, read from Pivot's *
 Updates reach the app from a link **you** host, so nothing is installed from anywhere else.
 
 **Publishing with GitHub (recommended).** This folder is a git repository with a GitHub Action
-(`.github/workflows/release.yml`). Once it is pushed to a **public** GitHub repository:
+(`.github/workflows/release.yml`). It lives at https://github.com/muffifr/pivot-bot (must be **public** so the apps can download without logging in):
 - Publish an update: `python tools/release.py 2.3.3 "What changed"` (or `release.bat 2.3.3 "What changed"`).
-  It sets the version, commits, tags `v2.3.3` and pushes; GitHub builds `pivot-app.zip` + `version.json` into a Release.
+  It sets the version, commits and pushes; GitHub tags `v2.3.3` and builds `pivot-app.zip` + `version.json` into a Release.
 - Update link to paste in each app (once): `https://github.com/YOU/REPO/releases/latest/download/version.json`
 - The version number must go up every time, or the apps will not offer it.
 

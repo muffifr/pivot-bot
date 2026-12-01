@@ -2,7 +2,7 @@
 
    python tools/release.py 2.3.3 "What changed"
 
-Sets the version in pivot_app/__init__.py, commits everything, tags v2.3.3 and pushes. GitHub then builds
+Sets the version in pivot_app/__init__.py, commits everything and pushes. GitHub then tags v2.3.3, builds
 pivot-app.zip + version.json and makes a Release (see the Actions tab). Each app sees it on its next update check.
 """
 import re
@@ -29,15 +29,11 @@ src = INIT.read_text(encoding="utf-8")
 cur = re.search(r'__version__\s*=\s*"([^"]+)"', src).group(1)
 if vt(new) <= vt(cur):
     sys.exit(f"{new} must be higher than the current version {cur}, or the apps will not offer it.")
-if git("tag", "-l", f"v{new}"):
-    sys.exit(f"v{new} was already released. Pick a higher number.")
 INIT.write_text(src.replace(f'"{cur}"', f'"{new}"', 1), encoding="utf-8")
 try:
     git("add", "-A")
     git("commit", "-m", f"Release {new}\n\n{notes}")
-    git("tag", "-a", f"v{new}", "-m", notes)
     git("push")
-    git("push", "origin", f"v{new}")
 except subprocess.CalledProcessError as e:
     sys.exit(f"git failed: {e.stderr or e.stdout}")
 print(f"Released v{new}. GitHub is building it now (Actions tab); apps will offer it within a minute or two.")
