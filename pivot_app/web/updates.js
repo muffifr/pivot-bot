@@ -7,6 +7,7 @@ function banner(text, onclick) {
   if (!b) { b = h('div', { id: 'update-bar', class: 'conn', style: 'background:var(--accent);cursor:pointer' }); $('#conn').after(b); }
   b.textContent = text; b.onclick = onclick; b.classList.remove('hidden');
 }
+function hideBanner() { const b = $('#update-bar'); if (b) b.classList.add('hidden'); }
 async function waitRestart(oldVersion, msg) {
   document.body.append(h('div', { class: 'modal-bg top' }, h('div', { class: 'modal' }, h('h3', {}, msg), h('pre', {}, 'The app is restarting. This window will reload by itself.\nThe Pivot browser was closed: click "Open Pivot browser" again afterwards.'))));
   await new Promise(r => setTimeout(r, 2500));
@@ -49,7 +50,7 @@ App.addTab({ id: 'updates', title: 'Updates', icon: 'updates', render(view) {
     res.replaceChildren(h('div', { class: 'hint' }, 'Checking...'));
     const r = await App.api('/api/update/check', {});
     if (!r.ok) { res.replaceChildren(h('div', { class: 'err' }, r.error)); return; }
-    App.markUpdate(!!r.available);
+    App.markUpdate(!!r.available); if (!r.available) hideBanner();
     if (!r.available) { res.replaceChildren(h('div', { class: 'banner ok' }, svg('ok'), h('span', {}, `You are up to date (v${r.current}).`))); return; }
     res.replaceChildren(h('div', { class: 'banner stop' }, svg('updates'), h('span', {}, `Update available: v${r.latest} (you have v${r.current}).`)),
       r.notes ? h('pre', { style: 'white-space:pre-wrap;margin:6px 0 10px' }, r.notes) : '',
@@ -63,6 +64,6 @@ App.addTab({ id: 'updates', title: 'Updates', icon: 'updates', render(view) {
 (async () => {
   await new Promise(r => setTimeout(r, 2500));
   try { const s = await App.api('/api/settings'); if (!s.update_url || s.auto_check === false) return;
-    const r = await App.api('/api/update/check', {}); if (r.ok && r.available) App.markUpdate(true); banner(`Update available: v${r.latest}. Click to review.`, () => { App.show('updates'); App.tabs.updates.check(false); }); } catch (e) {}
+    const r = await App.api('/api/update/check', {}); if (r.ok && r.available) { App.markUpdate(true); banner(`Update available: v${r.latest}. Click to review.`, () => { hideBanner(); App.show('updates'); App.tabs.updates.check(false); }); } } catch (e) {}
 })();
 })();
