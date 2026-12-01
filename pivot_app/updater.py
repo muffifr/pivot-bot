@@ -78,7 +78,8 @@ def _fetch_curl(url: str, limit: int) -> bytes:
     os.close(fd)
     try:
         r = subprocess.run([curl, "-sS", "-L", "--fail", "--max-time", "120", "--max-filesize", str(limit),
-                            "-A", "PivotBot-Updater", "-o", tmp, url], capture_output=True, text=True,
+                            "-A", "PivotBot-Updater", "-H", "Cache-Control: no-cache",
+                            "-H", "Pragma: no-cache", "-o", tmp, url], capture_output=True, text=True,
                            **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}))
         if r.returncode != 0:
             raise UpdateError((r.stderr or "").strip() or f"curl exit code {r.returncode}")
@@ -90,11 +91,23 @@ def _fetch_curl(url: str, limit: int) -> bytes:
             pass
 
 
+NO_CACHE = {"Cache-Control": "no-cache", "Pragma": "no-cache"}
+
+
+def fresh(url: str) -> str:
+    """Ask every cache on the way (antivirus, company proxy, CDN) for a fresh copy: add ?t=<now> (signed links are
+    left alone: changing them breaks them)."""
+    if re.search(r"[?&](X-Amz-|Signature=|sig=|token=)", url, re.I):
+        return url
+    return url + ("&" if "?" in url else "?") + f"t={int(time.time())}"
+
+
 def fetch(url: str, limit=MAX_BYTES) -> bytes:
     url = direct_url(url)
     if not (url.startswith("https://") or url.startswith("http://127.0.0.1") or url.startswith("http://localhost")):
         raise UpdateError("The update link must start with https://")
-    req = urllib.request.Request(url, headers={"User-Agent": "PivotBot-Updater"})
+    url = fresh(url)
+    req = urllib.request.Request(url, headers={"User-Agent": "PivotBot-Updater", **NO_CACHE})
     try:
         with urllib.request.urlopen(req, timeout=30, context=_ssl_context()) as r:
             data = r.read(limit + 1)
