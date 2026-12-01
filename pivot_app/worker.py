@@ -129,10 +129,29 @@ def reader():
     os._exit(0)
 
 
-def browser_alive():
+def ctx_alive():
+    """True if the browser really still runs. A real round trip: Playwright only notices a closed window when it
+    talks to the browser, so its own list of pages can still look 'open' long after you closed it."""
     ctx = STATE["ctx"]
+    if not ctx:
+        return False
     try:
-        return bool(ctx and [p for p in ctx.pages if not p.is_closed()])
+        ctx.cookies()
+        return True
+    except Exception:
+        STATE["ctx"] = None
+        try:
+            ctx.close()
+        except Exception:
+            pass
+        return False
+
+
+def browser_alive():
+    if not ctx_alive():
+        return False
+    try:
+        return bool([p for p in STATE["ctx"].pages if not p.is_closed()])
     except Exception:
         return False
 
@@ -149,6 +168,10 @@ def open_browser(msg):
     from playwright.sync_api import sync_playwright
     args = make_args(msg.get("settings"))
     STATE["args"] = args
+    if ctx_alive():                       # browser still runs but all its tabs were closed: open a new tab
+        STATE["ctx"].new_page().goto(args.url)
+        announce()
+        return
     if STATE["pw"] is None:
         STATE["pw"] = sync_playwright().start()
     ctx, page = E.launch(STATE["pw"], args)
@@ -359,8 +382,17 @@ def close_browser(msg):
 def main():
     threading.Thread(target=reader, daemon=True).start()
     send(type="worker", ready=True)
+    was_open = False
     while True:
-        msg = CMDS.get()
+        try:
+            msg = CMDS.get(timeout=2)
+        except queue.Empty:
+            if STATE["ctx"] or was_open:              # notice a browser window you closed
+                now = browser_alive()
+                if now != was_open:
+                    announce()
+                was_open = now
+            continue
         if msg is None or msg.get("cmd") == "quit":
             break
         fn = HANDLERS.get(msg.get("cmd"))
@@ -369,6 +401,7 @@ def main():
             continue
         try:
             fn(msg)
+            was_open = browser_alive() if msg.get("cmd") in ("open_browser", "close_browser") else was_open
         except E.Quit:
             send(type="job", state="finished", stopped="stopped by you")
         except Exception as e:           # never let the worker die silently

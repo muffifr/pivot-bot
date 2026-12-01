@@ -630,8 +630,15 @@ def api_open_folder(q, body):
 
 @route("POST", "/api/shutdown")
 def api_shutdown(q, body):
-    CORE.shutdown()
-    threading.Thread(target=lambda: (time.sleep(0.3), os._exit(0)), daemon=True).start()
+    """Quit at once: never wait on a stuck bot (it is killed after 3 s; the app exits after 5 s whatever happens)."""
+    def go():
+        time.sleep(0.3)
+        try:
+            CORE.shutdown()
+        finally:
+            os._exit(0)
+    threading.Thread(target=go, daemon=True).start()
+    threading.Thread(target=lambda: (time.sleep(5), os._exit(0)), daemon=True).start()
     return {"ok": True}
 
 

@@ -122,7 +122,8 @@ App.h = h; App.svg = svg; App.$ = $; App.$$ = $$; App.OPS = OPS; App.procs = pro
 /* ---------- header ---------- */
 function updateHeader() {
   const s = App.state, waiting = !!s.pending_ask;
-  $('#pill-browser').textContent = s.browser ? 'Browser: ready' : (s.worker ? 'Browser: starting...' : 'Browser: not open');
+  if (s.browser) App.opening = false;
+  $('#pill-browser').textContent = s.browser ? 'Browser: ready' : (App.opening && s.worker !== false ? 'Browser: starting...' : 'Browser: not open');
   $('#dot-browser').className = 'dot ' + (s.browser ? 'on' : s.worker ? 'busy' : '');
   $('#pill-job').textContent = waiting ? 'Waiting for you' : (s.job === 'running' ? 'Running' : 'Idle');
   $('#dot-job').className = 'dot ' + (waiting ? 'bad' : s.job === 'running' ? 'busy' : '');
@@ -163,7 +164,7 @@ App.on('clipboard', ev => {
   if (ev.ok) App.toast(`Debug files copied (${ev.files.length}): paste them into the chat with Ctrl+V`, 7000);
   else App.toast('Could not copy the debug files: ' + ev.error + (ev.folder ? ' (they are in ' + ev.folder + ')' : ''), 8000);
 });
-$('#btn-open').onclick = async () => { const r = await App.api('/api/open_browser', {}); if (r.ok === false) App.toast(r.error); else App.toast('Opening the Pivot browser...'); };
+$('#btn-open').onclick = async () => { App.opening = true; updateHeader(); const r = await App.api('/api/open_browser', {}); if (r.ok === false) App.opening = false; if (r.ok === false) App.toast(r.error); else App.toast('Opening the Pivot browser...'); };
 $('#btn-stop').onclick = () => App.api('/api/stop', {});
 $('#btn-force').onclick = async () => {
   if (!(await App.confirm('Force stop?', 'This kills the bot and closes its browser immediately.\nA work order may be left half-entered (you can open it and use Resume).', 'Force stop', true))) return;
@@ -171,7 +172,8 @@ $('#btn-force').onclick = async () => {
 };
 async function quitApp() {
   if (!(await App.confirm('Quit Pivot Bot?', 'This stops the bot and closes its browser.' + (App.state.job === 'running' ? '\n\nA run is in progress and will be stopped.' : ''), 'Quit', true))) return;
-  await App.api('/api/shutdown', {});
+  try { await App.api('/api/shutdown', {}); } catch (e) {}
+  setTimeout(() => { try { window.close(); } catch (e) {} }, 800);
   document.body.innerHTML = '<p style="padding:60px;font:17px system-ui;text-align:center">Pivot Bot has quit. You can close this window.</p>';
 }
 $('#btn-quit').append(svg('power')); $('#btn-quit').onclick = quitApp;
@@ -194,7 +196,7 @@ function connect() {
   es.onmessage = m => {
     const ev = JSON.parse(m.data);
     if (ev.type === 'worker') { App.state.worker = !!ev.ready; if (!ev.ready) { App.state.browser = false; App.state.job = 'idle'; App.state.pending_ask = null; } }
-    if (ev.type === 'browser') App.state.browser = !!ev.ready;
+    if (ev.type === 'browser') { App.state.browser = !!ev.ready; App.opening = false; }
     if (ev.type === 'job') { App.state.job = ev.state === 'running' ? 'running' : 'idle'; if (ev.state !== 'running') App.state.pending_ask = null; }
     if (ev.type === 'ask') { App.state.pending_ask = ev; showAsk(ev); }
     if (ev.type === 'ask_closed') { App.state.pending_ask = null; closeAsk(ev.id); }
