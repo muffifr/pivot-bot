@@ -112,17 +112,18 @@ class Store:
             self.save()
         return n
 
-    def prune_bot_missing(self, seen_docs, min_date=None, max_date=None):
-        """After a COMPLETE sync: drop work orders the bot entered that Pivot's list no longer shows (deleted in Pivot).
-        Only within the list's date range (the list may show one financial year only). Returns the removed docs."""
+    def prune_missing(self, seen_docs, min_date=None, max_date=None):
+        """After a COMPLETE sync: forget work orders Pivot's list no longer shows (voided - Pivot hides those - or
+        deleted), and any marked Void/Cancelled. Missing ones only within the list's date range (the list may show one
+        financial year only). Returns the removed docs."""
         seen = {d.strip() for d in seen_docs if d}
         gone = []
         with self.lock:
             for doc, it in list(self.data["items"].items()):
                 d = it.get("date")
-                if not it.get("by_bot") or doc in seen or not d:
-                    continue
-                if (min_date and d < min_date) or (max_date and d > max_date):
+                voided = is_void(it.get("status"))
+                missing = doc not in seen and d and not ((min_date and d < min_date) or (max_date and d > max_date))
+                if not (voided or missing):
                     continue
                 del self.data["items"][doc]
                 gone.append(doc)

@@ -194,11 +194,11 @@ class Core:
             STORE.upsert(rows, ev.get("source", "pivot"), sync=ev.get("source") == "pivot")
             if ev.get("complete"):                            # full list read: forget bot WOs deleted in Pivot
                 dates = sorted(r["date"] for r in rows if r.get("date"))
-                self.pruned = STORE.prune_bot_missing([r.get("doc", "") for r in rows],
-                                                      dates[0] if dates else None, dates[-1] if dates else None)
+                self.pruned = STORE.prune_missing([r.get("doc", "") for r in rows],
+                                                      dates[0] if dates else None)   # newer than the list's oldest
             return self.publish({"type": "calendar", "state": "updated"})
         if t == "sync" and ev.get("state") == "done" and getattr(self, "pruned", None):
-            ev["text"] = ev.get("text", "") + f". Removed {len(self.pruned)} deleted in Pivot: {', '.join(self.pruned)}"
+            ev["text"] = ev.get("text", "") + f". Removed {len(self.pruned)} voided/deleted: {', '.join(self.pruned)}"
             self.pruned = None
         if t == "sync_details":
             STORE.set_details(ev.get("doc", ""), ev.get("details", {}))
