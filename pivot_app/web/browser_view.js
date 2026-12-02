@@ -32,14 +32,16 @@ function status(text) { info.textContent = text || ''; info.style.display = text
 
 async function attach(t) {
   if (cdp) { cdp.close(); cdp = null; }
-  target = t; meta = null;
+  target = t; meta = null; vp = null; logged = false;
   if (!t) return status(App.state.browser ? 'Waiting for the Pivot browser...' : 'The Pivot browser is not open. Click "Open Pivot browser".');
   const c = new CDP(t.ws); cdp = c;
   try { await c.ready; } catch (e) { return status('Could not connect to the Pivot browser. Close it and open it again.'); }
   c.on['Page.screencastFrame'] = p => {
     c.send('Page.screencastFrameAck', { sessionId: p.sessionId }).catch(() => {});
     if (c !== cdp) return;
+    const first = !meta || meta.deviceWidth !== p.metadata.deviceWidth || meta.deviceHeight !== p.metadata.deviceHeight;
     meta = p.metadata; img.src = 'data:image/jpeg;base64,' + p.data; status('');
+    if (first) setTimeout(measure, 200);                    // size changed: ask the page again
   };
   c.ws.addEventListener('close', () => { if (c === cdp) { cdp = null; setTimeout(poll, 300); } });
   await fit();
@@ -105,6 +107,7 @@ async function poll() {
     } else { blindSince = 0; if (lastPages.length) rescued = false; }
   }
   drawTabs();
+  if (shown && cdp) measure();
   pollT = setTimeout(poll, shown ? 1500 : 4000);
 }
 
@@ -122,10 +125,25 @@ function drawTabs() {
 
 // ---- input: mouse, wheel, keys, paste -> the browser
 const MOD = e => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
+// Where you clicked on the picture -> where to click in the page. The page's own visible size (innerWidth/Height) is
+// the truth for clicks; Chrome's reported frame size can differ on Windows with display scaling (clicks landed high).
+let vp = null, logged = false;
+async function measure() {
+  if (!cdp) return;
+  try {
+    const r = await cdp.send('Runtime.evaluate', { expression: '[innerWidth, innerHeight, devicePixelRatio]', returnByValue: true });
+    vp = r.result.value;
+    if (!logged && meta && img.naturalWidth) {
+      logged = true; const b = img.getBoundingClientRect();
+      App.api('/api/client_log', { line: `Pivot tab sizes: picture ${img.naturalWidth}x${img.naturalHeight}, Chrome says ${meta.deviceWidth}x${meta.deviceHeight} (top ${meta.offsetTop}, zoom ${meta.pageScaleFactor}), page ${vp[0]}x${vp[1]} at ${vp[2]}x, shown ${Math.round(b.width)}x${Math.round(b.height)}` }).catch(() => {});
+    }
+  } catch (e) {}
+}
 function at(e) {
   if (!meta || !img.naturalWidth) return null;
   const r = img.getBoundingClientRect();
-  return { x: (e.clientX - r.left) / r.width * meta.deviceWidth, y: (e.clientY - r.top) / r.height * meta.deviceHeight };
+  const w = vp ? vp[0] : meta.deviceWidth, hgt = vp ? vp[1] : meta.deviceHeight;
+  return { x: (e.clientX - r.left) / r.width * w, y: (e.clientY - r.top) / r.height * hgt };
 }
 const BTN = ['left', 'middle', 'right'];
 let lastMove = 0;

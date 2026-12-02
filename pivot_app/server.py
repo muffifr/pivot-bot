@@ -423,6 +423,13 @@ def api_open_browser(q, body):
     return {"ok": True, "window": s.get("browser_view", "outside")}
 
 
+@route("POST", "/api/client_log")
+def api_client_log(q, body):
+    """A line from the panel for the Live run log (e.g. Pivot tab sizes, to fix click positions)."""
+    CORE.publish({"type": "log", "line": str(body.get("line") or "")[:400]})
+    return {"ok": True}
+
+
 @route("POST", "/api/browser_window")
 def api_browser_window(q, body):
     """Switch between its own window and inside the app: the browser closes and opens again the other way (your Pivot
