@@ -43,7 +43,8 @@ OBSOLETE_RUNS = ["20261201_110325", "20261201_110335", "20261201_114116", "20261
 def cleanup_obsolete() -> list:
     """Remove the old copies of moved files. Never raises. Returns what was removed."""
     gone = []
-    if not (ROOT / "scripts").is_dir() or getattr(sys, "frozen", False):
+    # never in a developer copy (git checkout): tools/ and CLAUDE.md belong there
+    if not (ROOT / "scripts").is_dir() or getattr(sys, "frozen", False) or (ROOT / ".git").exists():
         return gone
     for name in OBSOLETE_FILES:
         f = ROOT / name
