@@ -125,6 +125,14 @@ Settings (long and random: keep it secret), Subscribe. Tick what you want: the b
 (reminder every 15 min, changeable), stopped with an error, finished OK. **Save and send a test alert** checks it.
 Alerts go from this PC through the ntfy server to your phone.
 
+## Home, shortcuts, History search
+- **Home** (first tab): big buttons for the usual jobs (New work order, New flavour, Make items, Sync calendar), the
+  browser and bot status, today's work orders (from the last calendar sync), the last run, and an update notice.
+- **Keys:** Ctrl+Enter = Start (New work order, Items, BOMs; Sync on Calendar), Esc = Stop (asks first),
+  Alt+1-9 = tabs in sidebar order, Ctrl+/ = the list. In the Pivot tab your keys go to Pivot.
+- **History:** the search box looks inside every run's log (work order number, item, BOM, flavour, error text) and
+  shows the matching line.
+
 ## Using it
 1. Click **Open Pivot browser** (top right), log into Pivot there (it remembers you).
 2. New: nothing to prepare, the bot opens Pivot's new work order page (/production/workorder/new) itself. Resume: open the released work order first.

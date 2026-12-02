@@ -710,9 +710,12 @@ def api_tpl_delete(q, body):
 
 @route("GET", "/api/runs")
 def api_runs(q, body):
+    """Past runs, newest first. ?q=words: only runs whose log contains all the words (any capitals), searching
+    further back, with the first matching line."""
     root = DATA / "runs"
+    words = [w.lower() for w in (q.get("q", [""])[0] or "").split()]
     out = []
-    for d in sorted(root.glob("*"), reverse=True)[:120] if root.exists() else []:
+    for d in sorted(root.glob("*"), reverse=True)[:(1000 if words else 120)] if root.exists() else []:
         log = d / "run.log"
         lines = []
         if log.exists():
@@ -720,9 +723,15 @@ def api_runs(q, body):
         dbg = [f.name for f in d.glob("debug*")]
         if not lines and not dbg:
             continue                                  # e.g. a calendar sync that went fine: nothing to show
+        hit = ""
+        if words:
+            text = "\n".join(lines).lower()
+            if not all(w in text for w in words):
+                continue
+            hit = next((l for l in lines if any(w in l.lower() for w in words)), "")[:200]
         out.append({"id": d.name, "kind": run_kind(lines, dbg), "debug_files": len(dbg),
-                    "tail": lines[-1][:160] if lines else ""})
-        if len(out) >= 60:
+                    "tail": lines[-1][:160] if lines else "", "hit": hit})
+        if len(out) >= (100 if words else 60):
             break
     return out
 

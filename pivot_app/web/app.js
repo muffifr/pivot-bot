@@ -21,6 +21,8 @@ const DEFAULT_PROCS = OPS.map(([key, name]) => ({ key, name, optional: ['drying_
 const procs = () => App.config.processes;
 const slug = s => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 const ICONS = {
+  home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/>',
+  keys: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
   globe: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
   boms: '<path d="M4 4h6v6H4z"/><path d="M14 5h6M14 9h4M4 14h6v6H4z"/><path d="M14 15h6M14 19h4"/>',
   items: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
@@ -51,7 +53,7 @@ function svg(name) {
 
 /* ---------- sidebar groups (tabs not listed here, e.g. from plugins, go under "More") ---------- */
 const SIDE_GROUPS = [
-  { title: '', ids: ['pivot', 'run', 'history'] },
+  { title: '', ids: ['home', 'pivot', 'run', 'history'] },
   { title: 'Work orders', ids: ['new', 'calendar', 'templates'] },
   { title: 'Make in Pivot', ids: ['items', 'boms'] },
   { title: 'More', ids: [] },
@@ -108,7 +110,7 @@ const App = {
       dl.replaceChildren(...vals.map(v => h('option', { value: v })));
     }
   },
-  markUpdate(on) { this.updateDot = on; const d = document.querySelector('#setup-dot'); if (d) d.classList.toggle('on', on); const b = this.tabs.updates && this.tabs.updates.btn; if (b) b.classList.toggle('has-dot', on); },
+  markUpdate(on) { const was = this.updateDot; this.updateDot = on; if (was !== on) setTimeout(() => this.emit('update', { on }), 0); const d = document.querySelector('#setup-dot'); if (d) d.classList.toggle('on', on); const b = this.tabs.updates && this.tabs.updates.btn; if (b) b.classList.toggle('has-dot', on); },
   mode() { return $('input[name=mode]:checked').value; },
   addTab({ id, title, render, onShow, icon, after }) {
     const btn = h('button', { onclick: () => App.show(id) }, svg(icon || id), h('span', {}, title));
@@ -170,6 +172,31 @@ App.on('alert', ev => {
   if (!Sound.on || (ev.at && Date.now() / 1000 - ev.at > 15)) return;   // old events replayed on reconnect: stay quiet
   Sound.play();
 });
+/* ---------- keyboard shortcuts ---------- */
+const START_BTN = { new: '#btn-start', items: '#items-start', boms: '#bom-start', calendar: '#cal-sync' };
+const activeTab = () => Object.keys(App.tabs).find(k => App.tabs[k].view.classList.contains('active'));
+const sideOrder = () => [...document.querySelectorAll('#tabs .side-list > button')].map(b => Object.keys(App.tabs).find(k => App.tabs[k].btn === b)).filter(Boolean);
+function showKeys() {
+  const order = sideOrder().slice(0, 9).map((id, i) => `Alt+${i + 1}   ${App.tabs[id].title}`).join('\n');
+  App.confirm('Keyboard shortcuts', `Ctrl+Enter   Start (on New work order, Items, BOMs; Sync on Calendar)\nEsc          Stop the run (asks first)\nCtrl+/       this list\n\n${order}\n\nIn the Pivot tab your keys go to Pivot: click outside the picture first.`, 'OK');
+}
+document.addEventListener('keydown', e => {
+  if (e.target.closest && e.target.closest('.pv-stage')) return;                 // typing into Pivot
+  if (document.querySelector('.modal-bg')) return;                                // a question / dialog is open
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && e.key === 'Enter') {
+    const sel = START_BTN[activeTab()], b = sel && $(sel);
+    if (!b) return;
+    e.preventDefault();
+    if (b.disabled) App.toast(b.title || 'Not ready yet', 4000); else b.click();
+  } else if (e.key === 'Escape' && App.state.job === 'running') {
+    e.preventDefault();
+    App.confirm('Stop the run?', 'The bot stops at the next safe point (same as the Stop button).', 'Stop', true).then(y => { if (y) App.api('/api/stop', {}); });
+  } else if (e.altKey && !ctrl && /^Digit[1-9]$/.test(e.code)) {
+    const id = sideOrder()[+e.code.slice(5) - 1]; if (id) { e.preventDefault(); App.show(id); }
+  } else if (ctrl && (e.key === '/' || e.code === 'Slash')) { e.preventDefault(); showKeys(); }
+});
+App.showKeys = showKeys;
 App.loadRecent();
 App.on('job', ev => { if (ev.state === 'running') setTimeout(() => App.loadRecent(), 300); });
 App.on('clipboard', ev => {
@@ -189,6 +216,7 @@ async function quitApp() {
   document.body.innerHTML = '<p style="padding:60px;font:17px system-ui;text-align:center">Pivot Bot has quit. You can close this window.</p>';
 }
 $('#btn-quit').append(svg('power')); $('#btn-quit').onclick = quitApp;
+{ const k = h('button', { class: 'icon-btn', id: 'btn-keys', title: 'Keyboard shortcuts (Ctrl+/)', onclick: () => App.showKeys() }, svg('keys')); $('#btn-theme').before(k); }
 const setTheme = t => { document.documentElement.dataset.theme = t; localStorage.setItem('pivot_theme', t); const b = $('#btn-theme'); b.replaceChildren(svg(t === 'dark' ? 'sun' : 'moon')); };
 $('#btn-theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
 setTheme(document.documentElement.dataset.theme);
@@ -448,17 +476,21 @@ App.addTab({ id: 'history', title: 'History', render(view) {
   const list = h('div', { class: 'list' }), logv = h('pre', { class: 'logview', style: 'display:none' });
   view.append(h('div', { class: 'card' }, h('h3', {}, 'Past runs', h('small', {}, 'each run saves a log and debug files')), h('div', { style: 'margin-bottom:8px' }, h('button', { class: 'btn small', onclick: () => App.api('/api/open_folder', {}) }, 'Open data folder')), list, logv));
   const KINDS = { wo: 'Work order', items: 'Items', bom: 'BOM', sync: 'Sync', snapshot: 'Snapshot' };
-  let filt = '', runs = [];
+  let filt = '', runs = [], query = '', qt;
   const chips = h('div', { class: 'toolbar', style: 'margin:4px 0 6px' });
+  const search = h('input', { type: 'search', id: 'history-search', placeholder: 'Search the logs: work order, item, BOM, flavour, error...', style: 'width:100%;margin:6px 0 2px' });
+  search.oninput = () => { clearTimeout(qt); qt = setTimeout(() => { query = search.value.trim(); draw(); }, 300); };
+  view.querySelector('.card').insertBefore(search, view.querySelector('.card .list'));
   view.querySelector('.card').insertBefore(chips, view.querySelector('.card .list'));
   const when = id => { const m = id.match(/^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/); return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}` : id; };
   const draw = async () => {
-    runs = await App.api('/api/runs');
+    runs = await App.api('/api/runs' + (query ? '?q=' + encodeURIComponent(query) : ''));
     chips.replaceChildren(...[['', 'All'], ...Object.entries(KINDS)].map(([k, l]) => h('button', { class: 'btn small' + (filt === k ? ' primary' : ''), onclick: () => { filt = k; draw(); } },
       l + (k ? ` (${runs.filter(x => x.kind === k).length})` : ''))));
     const t = runs.filter(x => !filt || x.kind === filt); list.innerHTML = '';
-    if (!t.length) list.append(h('div', { class: 'empty' }, svg('inbox'), 'No runs yet.'));
-    t.forEach(x => list.append(h('div', { class: 'item' }, h('span', { class: 'chip kind-' + x.kind }, KINDS[x.kind] || x.kind), h('div', { class: 'grow' }, when(x.id), h('small', {}, x.tail + (x.debug_files ? '   (' + x.debug_files + ' debug files)' : ''))),
+    if (!t.length) list.append(h('div', { class: 'empty' }, svg('inbox'), query ? `No run mentions "${query}".` : 'No runs yet.'));
+    t.forEach(x => list.append(h('div', { class: 'item' }, h('span', { class: 'chip kind-' + x.kind }, KINDS[x.kind] || x.kind), h('div', { class: 'grow' }, when(x.id),
+      x.hit ? h('small', { class: 'hit' }, x.hit) : '', h('small', {}, x.tail + (x.debug_files ? '   (' + x.debug_files + ' debug files)' : ''))),
       h('button', { class: 'btn small', onclick: async () => { const r = await App.api('/api/runs/log?id=' + encodeURIComponent(x.id)); logv.style.display = ''; logv.textContent = r.text; } }, 'View log'),
       h('button', { class: 'btn small', onclick: () => App.api('/api/open_folder', { id: x.id }) }, 'Open folder'))));
   };
@@ -502,6 +534,6 @@ async function loadPlugins() {
   const r = $(`input[name=mode][value=${m}]`); if (r) r.checked = true;
   try { App.config = await App.api('/api/config'); App.emit('config_loaded', App.config); } catch (e) {}
   App.on('config', async () => { App.config = await App.api('/api/config'); const v = $('#view-new'); if (v) { v.innerHTML = ''; renderNew(v); checkPlan(); } App.emit('config_loaded', App.config); });
-  updateHeader(); connect(); await loadPlugins(); { const v = $('#view-new'); v.innerHTML = ''; renderNew(v); } App.show('new');
+  updateHeader(); connect(); await loadPlugins(); { const v = $('#view-new'); v.innerHTML = ''; renderNew(v); } App.show(App.tabs.home ? 'home' : 'new');
 })();
 })();
