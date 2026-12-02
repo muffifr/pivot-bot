@@ -133,6 +133,13 @@ Alerts go from this PC through the ntfy server to your phone.
 - **History:** the search box looks inside every run's log (work order number, item, BOM, flavour, error text) and
   shows the matching line.
 
+## Share this app (Settings)
+**Settings → Share this app** makes a ready-to-send zip in your Downloads folder (the folder opens with it selected).
+Tick what of your data goes in: settings + update link, process list and rules, templates, item templates, remembered
+values are ticked; calendar, notes, run history, backups, your phone alert channel and your Pivot login are not.
+Never included: the files that point to this PC's Python, logs. The other person unzips it and double-clicks
+`Start Pivot Bot.vbs` (a `HOW TO START.txt` is inside).
+
 ## Using it
 1. Click **Open Pivot browser** (top right), log into Pivot there (it remembers you).
 2. New: nothing to prepare, the bot opens Pivot's new work order page (/production/workorder/new) itself. Resume: open the released work order first.
