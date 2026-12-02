@@ -32,7 +32,8 @@ KEEP_PATHS = {"scripts/work_order.txt", "scripts/last_data.txt"}                
 # Files that moved or went away in the 4.3 tidy-up (they now live in scripts/ and tools/). Removed from the app folder
 # when the new version starts. Only these exact names: nothing else in the folder is touched.
 OBSOLETE_FILES = ["PivotApp.bat", "PivotApp.sh", "pivot.bat", "pivot.sh", "pivot_entry.py", "release.bat",
-                  "build_exe.bat", "README_APP.md", "README_CLI.md"]
+                  "build_exe.bat", "README_APP.md", "README_CLI.md", "CLAUDE.md",
+                  "tools/release.py", "tools/make_version_json.py"]         # tools/ is for publishing only
 # test logs that were shipped by mistake in 4.0.0-4.2.0 (runs/<these>); real runs live in pivot_data/runs
 OBSOLETE_RUNS = ["20261201_110325", "20261201_110335", "20261201_114116", "20261201_114156", "20261201_114158",
                  "20261201_114200", "20261201_124914", "20261201_124944", "20261201_130817", "20261201_130853",
@@ -60,11 +61,14 @@ def cleanup_obsolete() -> list:
                 gone.append("runs/" + name)
         except OSError:
             pass
-    try:
-        if (ROOT / "runs").is_dir() and not any((ROOT / "runs").iterdir()):
-            (ROOT / "runs").rmdir()
-    except OSError:
-        pass
+    for d in ("runs", "tools/__pycache__", "tools"):          # only if empty now
+        try:
+            if (ROOT / d).is_dir() and d.endswith("__pycache__"):
+                shutil.rmtree(ROOT / d)
+            elif (ROOT / d).is_dir() and not any((ROOT / d).iterdir()):
+                (ROOT / d).rmdir()
+        except OSError:
+            pass
     return gone
 MAX_BYTES = 60 * 1024 * 1024
 
