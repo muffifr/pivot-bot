@@ -767,6 +767,30 @@ def api_run_log(q, body):
     return {"text": f.read_text(encoding="utf-8", errors="replace")[-200000:] if f.exists() else ""}
 
 
+@route("GET", "/api/share")
+def api_share_parts(q, body):
+    from . import share as SH
+    return SH.parts_info()
+
+
+@route("POST", "/api/share")
+def api_share(q, body):
+    """Make a ready-to-send zip of the app with the parts you ticked; show it in its folder."""
+    from . import share as SH
+    try:
+        r = SH.make_zip(U.ROOT, DATA, body.get("parts") or {})
+    except Exception as e:
+        return {"ok": False, "error": f"Could not make the zip: {type(e).__name__}: {e}"}
+    try:
+        if sys.platform.startswith("win"):
+            subprocess.Popen(["explorer", "/select,", r["path"]], **NOWIN)
+        else:
+            open_path(Path(r["path"]).parent)
+    except Exception:
+        pass
+    return {"ok": True, **r, "size_text": SH.human(r["size"])}
+
+
 @route("POST", "/api/open_folder")
 def api_open_folder(q, body):
     p = DATA / "runs" / safe_name(body["id"]) if body.get("id") else DATA
