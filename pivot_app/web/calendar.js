@@ -9,7 +9,10 @@ const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())
 const MONTH = d => d.toLocaleString('en-GB', { month: 'long', year: 'numeric' });
 const byDate = () => { const m = {}; for (const it of DATA.items) { if (!it.date || it.void) continue; (m[it.date] ||= []).push(it); } return m; };
 const statusClass = it => it.complete ? 'done' : /draft/i.test(it.status) ? 'skip' : /progress|setup|running/i.test(it.status) ? 'active' : 'run';
-let root, timer;
+let root, timer, query = '';
+// search: every word must appear in the work order number, item, BOM, status, step or date (any capitals)
+const words = () => query.toLowerCase().split(/\s+/).filter(Boolean);
+const matches = it => { const t = [it.doc, it.item, it.bom, it.status, it.step, it.date].join(' ').toLowerCase(); return words().every(w => t.includes(w)); };
 
 async function load() { DATA = await App.api('/api/calendar'); draw(); }
 function gate() {
@@ -22,11 +25,13 @@ function draw() {
   if (!root) return;
   const map = byDate(), first = new Date(cursor), start = (first.getDay() + 6) % 7, days = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 0).getDate();
   const cells = [];
+  const hits = words().length ? DATA.items.filter(it => !it.void && matches(it)) : null;
+  const hitDays = {}; (hits || []).forEach(it => { if (it.date) hitDays[it.date] = (hitDays[it.date] || 0) + 1; });
   for (let i = 0; i < 42; i++) {
     const d = new Date(cursor.getFullYear(), cursor.getMonth(), 1 - start + i), k = iso(d), list = map[k], out = d.getMonth() !== cursor.getMonth();
     const cls = list ? (list.every(x => x.complete) ? 'cal-green' : 'cal-amber') : '';
-    cells.push(h('button', { class: `cal-cell ${cls}${out ? ' out' : ''}${k === iso(today) ? ' today' : ''}${k === selected ? ' sel' : ''}`, 'data-date': k, onclick: () => { selected = k; draw(); } },
-      h('span', { class: 'n' }, String(d.getDate())), list ? h('span', { class: 'cnt' }, `${list.length} WO`) : ''));
+    cells.push(h('button', { class: `cal-cell ${cls}${out ? ' out' : ''}${k === iso(today) ? ' today' : ''}${k === selected ? ' sel' : ''}${hitDays[k] ? ' cal-hit' : ''}`, 'data-date': k, onclick: () => { selected = k; draw(); } },
+      h('span', { class: 'n' }, String(d.getDate())), list ? h('span', { class: 'cnt' }, hitDays[k] ? `${hitDays[k]} of ${list.length} found` : `${list.length} WO`) : ''));
   }
   const inMonth = Object.entries(map).filter(([k]) => k.startsWith(`${cursor.getFullYear()}-${pad(cursor.getMonth() + 1)}`));
   const nWo = inMonth.reduce((a, [, l]) => a + l.length, 0), nGreen = inMonth.filter(([, l]) => l.every(x => x.complete)).length;
@@ -61,7 +66,18 @@ function draw() {
       it.ops && it.ops.length ? h('div', { class: 'ops mini' }, it.ops.map(o => h('span', { class: 'chip ' + (o.status === 'completed' ? 'done' : o.status === 'skipped' ? 'skip' : /setup|progress|running/.test(o.status) ? 'active' : ''), title: o.status }, o.name))) : '',
       h('div', { class: 'src' }, [it.bom, it.qty ? 'qty ' + it.qty : '', it.source === 'bot' ? 'entered by the app' : ''].filter(Boolean).join('  -  ')))));
   }
-  root.replaceChildren(h('div', { class: 'cal-layout' }, left, right));
+  let side = right;
+  if (hits) {                                            // search results above the day
+    const res = h('div', { class: 'card' }, h('h3', {}, `Search: "${query.trim()}"`, h('small', {}, `${hits.length} work order${hits.length === 1 ? '' : 's'}`)));
+    if (!hits.length) res.append(h('div', { class: 'empty' }, svg('inbox'), 'Nothing found. Sync from Pivot if it is new.'));
+    else res.append(h('div', { class: 'list cal-results' }, hits.sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.doc.localeCompare(b.doc)).slice(0, 200).map(it =>
+      h('div', { class: 'item' + (it.date === selected ? ' on' : ''), style: it.date ? 'cursor:pointer' : '', onclick: () => {
+          if (!it.date) return; const d = new Date(it.date + 'T00:00'); cursor = new Date(d.getFullYear(), d.getMonth(), 1); selected = it.date; draw(); } },
+        h('div', { class: 'grow' }, it.doc, h('small', {}, [it.date ? new Date(it.date + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '(no date)', it.item, it.step ? 'Step: ' + it.step : ''].filter(Boolean).join('   -   '))),
+        h('span', { class: 'chip ' + statusClass(it) }, it.status || '?')))));
+    side = h('div', { class: 'cal-side' }, res, selected ? right : '');
+  }
+  root.replaceChildren(h('div', { class: 'cal-layout' }, left, side));
   gate();
 }
 async function openWo(doc) {
@@ -74,7 +90,13 @@ async function openWo(doc) {
 async function sync() { const r = await App.api('/api/calendar/sync', {}); if (r.ok === false) App.toast(r.error, 5000); }
 async function details(docs) { const r = await App.api('/api/calendar/details', { docs }); if (r.ok === false) App.toast(r.error, 5000); }
 
-App.addTab({ id: 'calendar', title: 'Calendar', icon: 'calendar', after: 'run', onShow: load, render(view) { root = view; draw(); } });
+App.addTab({ id: 'calendar', title: 'Calendar', icon: 'calendar', after: 'run', onShow: load, render(view) {
+  // the search box lives outside the part that is redrawn, so typing never loses focus
+  const box = h('input', { type: 'search', id: 'cal-search', placeholder: 'Find work orders: number, item, flavour, BOM, step...  (Esc clears)', autocomplete: 'off' });
+  let t; box.oninput = () => { clearTimeout(t); t = setTimeout(() => { query = box.value; draw(); }, 150); };
+  box.onkeydown = e => { if (e.key === 'Escape') { box.value = ''; query = ''; draw(); } };
+  root = h('div', {}); view.append(h('div', { class: 'cal-search' }, box), root); draw();
+} });
 App.on('sync', ev => { syncState = ev.state; syncText = ev.text || ''; const t = $('#cal-sync-text'); if (t) t.textContent = syncText; gate(); if (ev.state === 'error') App.toast(syncText, 7000); });
 App.on('calendar', () => { clearTimeout(timer); timer = setTimeout(load, 250); });
 App.on('state', gate);

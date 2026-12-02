@@ -178,3 +178,9 @@ button.side-head:hover{opacity:.95}
 .home-txt{display:flex;flex-direction:column;gap:3px}.home-txt b{font-size:15px}.home-txt small{color:var(--mute);font-size:12.5px;line-height:1.35}
 .home-two{display:grid;grid-template-columns:1.3fr 1fr;gap:16px}
 @media(max-width:1000px){.home-two{grid-template-columns:1fr}}
+
+/* calendar search */
+.cal-search{margin:0 0 12px}.cal-search input{width:100%;font-size:15px;padding:10px 14px}
+.cal-cell.cal-hit{box-shadow:inset 0 0 0 3px var(--accent)}
+.cal-side{display:flex;flex-direction:column;gap:16px;min-width:0}
+.cal-results{max-height:340px;overflow:auto}.cal-results .item.on{background:var(--panel2)}
