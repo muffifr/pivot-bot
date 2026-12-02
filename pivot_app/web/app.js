@@ -482,7 +482,7 @@ App.addTab({ id: 'settings', title: 'Settings', render(view) {
       f('Calendar sync: wait for pages to load (seconds)', 'sync_delay', { type: 'number' }, 'Waited after each Pivot page opens or changes. Raise it if Sync reads too early.'),
       h('label', { class: 'checks' }, hl, 'Hide the Pivot browser window (testing only)'),
       h('div', { style: 'display:flex;gap:8px;margin-top:12px' },
-        h('button', { class: 'btn primary', onclick: async () => { await App.api('/api/settings', s); App.toast('Settings saved'); } }, 'Save settings'),
+        h('button', { class: 'btn primary', onclick: async () => { await App.api('/api/settings', Object.fromEntries(Object.entries(s).filter(([k]) => !k.startsWith('wa_')))); App.toast('Settings saved'); } }, 'Save settings'),
         h('button', { class: 'btn', onclick: quitApp }, 'Quit app')),
       h('p', { class: 'hint' }, 'Data folder: ' + (App.state.data_dir || '')));
   };

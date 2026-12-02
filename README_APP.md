@@ -107,6 +107,12 @@ scrolling and pasting go to it. You can also watch the bot work there. The real 
 **Pop out** puts the real window back on your screen; **Bring back in** hides it again (remembered).
 (Works through Chrome's local debugging connection, open only to this app on this PC.)
 
+## Phone alerts (WhatsApp)
+**Settings → Phone alerts.** One-time: on callmebot.com ("Free WhatsApp API") save their number and send it
+`I allow callmebot to send me messages`; you get an API key. Enter your number and the key, tick what you want:
+the bot needs you, waiting for materials (reminder every 15 min, changeable), stopped with an error, finished OK.
+**Save and send a test message** checks it. Messages go from this PC through CallMeBot to your WhatsApp.
+
 ## Using it
 1. Click **Open Pivot browser** (top right), log into Pivot there (it remembers you).
 2. New: nothing to prepare, the bot opens Pivot's new work order page (/production/workorder/new) itself. Resume: open the released work order first.
