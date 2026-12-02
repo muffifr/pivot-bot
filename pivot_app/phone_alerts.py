@@ -51,20 +51,52 @@ def send(server: str, topic: str, text: str, kind: str = "test") -> tuple:
     title, prio, tag = STYLE.get(kind, STYLE["test"])
     data = text[:3000].encode("utf-8")
     headers = {"Title": title, "Priority": prio, "Tags": tag, "User-Agent": "PivotBot-Alerts"}
-    try:
-        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-        with urllib.request.urlopen(req, timeout=20, context=U._ssl_context()) as r:
-            body = r.read(20000).decode("utf-8", "replace")
-    except Exception as e:
-        body = _curl(url, data, headers)
-        if body is None:
-            return False, f"Could not reach {server}: {e}"
+    # several ways to connect, twice: antivirus web shields and flaky lines sometimes cut one way but not another
+    errors, body = [], None
+    for attempt in range(2):
+        for name, fn in (("Windows certificates", lambda: _post(url, data, headers, U._ssl_context())),
+                         ("Python certificates", lambda: _post(url, data, headers, _plain_context())),
+                         ("curl", lambda: _curl(url, data, headers))):
+            try:
+                body = fn()
+                if body is not None:
+                    break
+            except Exception as e:
+                errors.append(f"{name}: {_short(e)}")
+        if body is not None:
+            break
+        time.sleep(2)
+    if body is None:
+        seen = list(dict.fromkeys(errors))
+        return False, f"Could not reach {server} (tried {len(errors)} times). " + " | ".join(seen[:4])
     try:
         if json.loads(body).get("id"):
             return True, "Alert sent"
     except ValueError:
         pass
     return False, "ntfy says: " + re.sub(r"\s+", " ", body)[:200]
+
+
+def _post(url, data, headers, ctx):
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=20, context=ctx) as r:
+        return r.read(20000).decode("utf-8", "replace")
+
+
+def _plain_context():
+    import ssl
+    ctx = ssl.create_default_context()
+    try:
+        import certifi
+        ctx.load_verify_locations(certifi.where())
+    except Exception:
+        pass
+    return ctx
+
+
+def _short(e) -> str:
+    s = str(getattr(e, "reason", "") or e)
+    return (type(e).__name__ + ": " + s)[:160]
 
 
 def _curl(url, data, headers):
@@ -77,9 +109,11 @@ def _curl(url, data, headers):
     cmd = [curl, "-sS", "--max-time", "20", "--data-binary", "@-"]
     for k, v in headers.items():
         cmd += ["-H", f"{k}: {v}"]
-    r = subprocess.run(cmd + [url], input=data, capture_output=True,
+    r = subprocess.run(cmd + [url], input=data, capture_output=True, timeout=30,
                        **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}))
-    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr.decode("utf-8", "replace").strip() or f"exit code {r.returncode}")[:160])
+    return r.stdout.decode("utf-8", "replace")
 
 
 def notify(settings: dict, kind: str, text: str, throttle_key: str = "", every_min: float = 0, log=None):
