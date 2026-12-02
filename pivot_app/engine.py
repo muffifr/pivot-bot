@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import re
 import sys
 import threading
@@ -1450,7 +1451,7 @@ def launch(p, args):
     # visible browser: page follows the real window size (a fixed viewport cut pages off / left gaps)
     extra = []
     port = getattr(args, "debug_port", 0)
-    if port:     # the app's "Pivot" tab shows this browser through Chrome's own debugging connection (local only)
+    if port and not os.environ.get("PIVOT_TEST_NO_VIEWLINK"):     # env: tests only (simulates a blocked link)     # the app's "Pivot" tab shows this browser through Chrome's own debugging connection (local only)
         extra += [f"--remote-debugging-port={port}", f"--remote-allow-origins={getattr(args, 'app_origin', '')}",
                   # keep drawing while the window is off-screen / covered, or the picture in the app freezes
                   "--disable-features=CalculateNativeWinOcclusion", "--disable-backgrounding-occluded-windows",

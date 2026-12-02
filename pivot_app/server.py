@@ -205,6 +205,8 @@ class Core:
             self.phone_alerts(ev)
         except Exception:
             pass
+        if t == "viewlink":
+            self.viewlink = {"ok": ev.get("ok"), "text": ev.get("text", ""), "port": ev.get("port")}
         if t == "sync" and ev.get("state") == "done" and getattr(self, "pruned", None):
             ev["text"] = ev.get("text", "") + f". Removed {len(self.pruned)} voided/deleted: {', '.join(self.pruned)}"
             self.pruned = None
@@ -421,11 +423,21 @@ def api_open_browser(q, body):
     return {"ok": True, "window": s.get("browser_window", "inside")}
 
 
+@route("POST", "/api/browser_window")
+def api_browser_window(q, body):
+    where = "outside" if body.get("where") == "outside" else "inside"
+    save_settings({"browser_window": where})
+    if CORE.alive() and CORE.state.get("browser"):
+        CORE.send({"cmd": "window", "where": where})
+    return {"ok": True, "window": where}
+
+
 @route("GET", "/api/pivotview")
 def api_pivotview(q, body):
     """Tabs of the Pivot browser, for the app's Pivot tab (it then talks to the tab directly)."""
     port = getattr(CORE, "debug_port", 0)
     out = {"port": port, "window": load_settings().get("browser_window", "inside"), "browser": CORE.state.get("browser"),
+           "link": getattr(CORE, "viewlink", None),
            "headless": bool(load_settings().get("headless")), "pages": []}
     if not port or not CORE.state.get("browser"):
         return out

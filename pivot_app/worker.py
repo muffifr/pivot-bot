@@ -181,6 +181,51 @@ def open_browser(msg):
     page.goto(args.url)
     print("Browser open. Log into Pivot there if asked, then open a work order.")
     announce()
+    check_view_link(args)
+
+
+def check_view_link(args):
+    """Can the app's Pivot tab reach this browser? Says why not (shown in the Live run log and the Pivot tab)."""
+    port = getattr(args, "debug_port", 0)
+    if not port:
+        return
+    import urllib.request
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    err = ""
+    for _ in range(10):
+        try:
+            with opener.open(f"http://127.0.0.1:{port}/json/version", timeout=2) as r:
+                v = json.loads(r.read().decode("utf-8")).get("Browser", "?")
+            print(f"Pivot tab link OK (port {port}, {v})")
+            send(type="viewlink", ok=True, port=port, text=v)
+            return
+        except Exception as e:
+            err = f"{type(e).__name__}: {e}"
+            time.sleep(0.5)
+    print(f"WARNING: the Pivot tab cannot reach the browser (port {port}): {err}")
+    send(type="viewlink", ok=False, port=port, text=err)
+
+
+@command("window")
+def window(msg):
+    """Put the browser window on screen ("outside") or park it off-screen ("inside"). Uses the bot's own control
+    line, so it works even when the Pivot tab cannot reach the browser."""
+    if not browser_alive():
+        return
+    page = E.live_page(STATE["ctx"])
+    try:
+        s = STATE["ctx"].new_cdp_session(page)
+        wid = s.send("Browser.getWindowForTarget")["windowId"]
+        s.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "normal"}})
+        if msg.get("where") == "outside":
+            s.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"left": 40, "top": 40, "width": 1400, "height": 900}})
+            s.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "maximized"}})
+            page.bring_to_front()
+        else:
+            s.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"left": E.OFFSCREEN, "top": E.OFFSCREEN}})
+        s.detach()
+    except Exception as e:
+        print(f"WARNING: could not move the browser window: {e}")
 
 
 @command("goto")

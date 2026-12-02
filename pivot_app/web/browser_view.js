@@ -66,21 +66,14 @@ async function fit() {
   } catch (e) {}
   if (shown) start();
 }
-async function setWindow(where) {
-  win = where; await App.api('/api/settings', { browser_window: where });
-  if (cdp) {
-    try {
-      const { windowId } = await cdp.send('Browser.getWindowForTarget');
-      await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
-      if (where === 'outside') {
-        await cdp.send('Browser.setWindowBounds', { windowId, bounds: { left: 40, top: 40, width: 1400, height: 900 } });
-        await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'maximized' } });
-        await cdp.send('Page.bringToFront');
-      } else await fit();
-    } catch (e) { App.toast('Could not move the browser window: ' + e.message, 6000); }
-  }
-  drawTabs(); App.toast(where === 'outside' ? 'The Pivot browser is now in its own window' : 'The Pivot browser is back inside the app');
+async function setWindow(where, quiet) {
+  win = where;
+  await App.api('/api/browser_window', { where });          // the bot moves the window (works even without the link)
+  if (where === 'inside') setTimeout(fit, 600);
+  drawTabs(); if (!quiet) App.toast(where === 'outside' ? 'The Pivot browser is now in its own window' : 'The Pivot browser is back inside the app');
+  if (where === 'outside') status(lastPages.length ? '' : 'The Pivot browser is in its own window (Pop out).');
 }
+let blindSince = 0, rescued = false, rescueMsg = '';
 
 async function poll() {
   clearTimeout(pollT);
@@ -97,6 +90,18 @@ async function poll() {
     if (!t || !target || t.id !== target.id || !cdp) await attach(t);
     else { target = t; drawTabs(); }
     if (r.headless && !lastPages.length && App.state.browser) status('The browser runs hidden (Settings: headless).');
+    // browser open but this tab cannot see it: say why, and after 15 s put the real window on screen
+    if (App.state.browser && !lastPages.length && !r.headless) {
+      blindSince = blindSince || Date.now();
+      const why = (r.link && r.link.ok === false && r.link.text) || r.error || '';
+      if (win === 'outside') status(rescueMsg || 'The Pivot browser is in its own window. Click "Bring back in" to show it here.');
+      else if (Date.now() - blindSince > 15000 && !rescued) {
+        rescued = true; await setWindow('outside', true);
+        rescueMsg = 'Could not show the Pivot browser here' + (why ? ' (' + why + ')' : '') + '. It is open in its own window now. Send a screenshot of this to get it fixed.';
+        status(rescueMsg);
+        App.toast('The Pivot browser opened in its own window', 7000);
+      } else if (!rescued) status('Connecting to the Pivot browser...' + (why ? '\n' + why : ''));
+    } else { blindSince = 0; if (lastPages.length) rescued = false; }
   }
   pollT = setTimeout(poll, shown ? 1500 : 4000);
 }
