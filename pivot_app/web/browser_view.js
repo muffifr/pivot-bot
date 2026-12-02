@@ -40,7 +40,7 @@ async function attach(t) {
     c.send('Page.screencastFrameAck', { sessionId: p.sessionId }).catch(() => {});
     if (c !== cdp) return;
     const first = !meta || meta.deviceWidth !== p.metadata.deviceWidth || meta.deviceHeight !== p.metadata.deviceHeight;
-    meta = p.metadata; img.src = 'data:image/jpeg;base64,' + p.data; status('');
+    meta = p.metadata; show(p.data); status('');
     if (first) setTimeout(measure, 200);                    // size changed: ask the page again
   };
   c.ws.addEventListener('close', () => { if (c === cdp) { cdp = null; setTimeout(poll, 300); } });
@@ -48,10 +48,28 @@ async function attach(t) {
   if (shown) start();
   drawTabs();
 }
+// Draw frames on a canvas, decoded off the main thread; while one decodes, only the newest waiting frame is kept
+// (so a slow moment never builds up a queue of old pictures).
+let pending = null, decoding = false, frames = 0;
+function show(b64) { pending = b64; if (!decoding) drawNext(); }
+async function drawNext() {
+  if (!pending) return;
+  const b64 = pending; pending = null; decoding = true;
+  try {
+    const bin = atob(b64), buf = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+    const bmp = await createImageBitmap(new Blob([buf], { type: 'image/jpeg' }));
+    if (img.width !== bmp.width || img.height !== bmp.height) { img.width = bmp.width; img.height = bmp.height; }
+    img.getContext('2d').drawImage(bmp, 0, 0); bmp.close(); frames++;
+  } catch (e) {}
+  decoding = false; if (pending) drawNext();
+}
+let sharp = (() => { try { return localStorage.getItem('pivot_view_sharp') === '1'; } catch (e) { return false; } })();
 function start() {
   if (!cdp || !stage) return;
-  const r = stage.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
-  cdp.send('Page.startScreencast', { format: 'jpeg', quality: 80, maxWidth: Math.round(r.width * dpr), maxHeight: Math.round(r.height * dpr), everyNthFrame: 1 }).catch(() => {});
+  // Fast: frames at the panel's size and lighter JPEG; Sharp: full screen resolution (slower on scaled screens)
+  const r = stage.getBoundingClientRect(), dpr = sharp ? (window.devicePixelRatio || 1) : 1;
+  cdp.send('Page.startScreencast', { format: 'jpeg', quality: sharp ? 85 : 65, maxWidth: Math.round(r.width * dpr), maxHeight: Math.round(r.height * dpr), everyNthFrame: 1 }).catch(() => {});
 }
 function stop() { if (cdp) cdp.send('Page.stopScreencast').catch(() => {}); }
 
@@ -118,6 +136,8 @@ function drawTabs() {
   bar.replaceChildren(h('div', { class: 'pv-tabs' }, tabs),
     h('button', { class: 'btn small', title: 'Back', onclick: nav('history.back()') }, '←'),
     h('button', { class: 'btn small', title: 'Reload', onclick: () => cdp && cdp.send('Page.reload').catch(() => {}) }, '⟳'),
+    win === 'inside' ? h('button', { class: 'btn small', title: sharp ? 'Sharp picture (slower). Click for Fast.' : 'Fast picture. Click for Sharp (sharper text, slower).',
+      onclick: () => { sharp = !sharp; try { localStorage.setItem('pivot_view_sharp', sharp ? '1' : '0'); } catch (e) {} stop(); start(); drawTabs(); } }, sharp ? 'Sharp' : 'Fast') : '',
     win === 'inside'
       ? h('button', { class: 'btn small', title: 'Reopen the Pivot browser as its own normal window', onclick: () => setWindow('outside') }, '⇱ Own window')
       : h('button', { class: 'btn small', title: 'Experimental: reopen the Pivot browser shown inside this tab', onclick: () => setWindow('inside') }, '⇲ Try showing it here'));
@@ -133,14 +153,14 @@ async function measure() {
   try {
     const r = await cdp.send('Runtime.evaluate', { expression: '[innerWidth, innerHeight, devicePixelRatio]', returnByValue: true });
     vp = r.result.value;
-    if (!logged && meta && img.naturalWidth) {
+    if (!logged && meta && img.width > 1) {
       logged = true; const b = img.getBoundingClientRect();
-      App.api('/api/client_log', { line: `Pivot tab sizes: picture ${img.naturalWidth}x${img.naturalHeight}, Chrome says ${meta.deviceWidth}x${meta.deviceHeight} (top ${meta.offsetTop}, zoom ${meta.pageScaleFactor}), page ${vp[0]}x${vp[1]} at ${vp[2]}x, shown ${Math.round(b.width)}x${Math.round(b.height)}` }).catch(() => {});
+      App.api('/api/client_log', { line: `Pivot tab sizes: picture ${img.width}x${img.height}, Chrome says ${meta.deviceWidth}x${meta.deviceHeight} (top ${meta.offsetTop}, zoom ${meta.pageScaleFactor}), page ${vp[0]}x${vp[1]} at ${vp[2]}x, shown ${Math.round(b.width)}x${Math.round(b.height)}` }).catch(() => {});
     }
   } catch (e) {}
 }
 function at(e) {
-  if (!meta || !img.naturalWidth) return null;
+  if (!meta || img.width <= 1) return null;
   const r = img.getBoundingClientRect();
   const w = vp ? vp[0] : meta.deviceWidth, hgt = vp ? vp[1] : meta.deviceHeight;
   return { x: (e.clientX - r.left) / r.width * w, y: (e.clientY - r.top) / r.height * hgt };
@@ -166,7 +186,7 @@ function key(e) {
 App.addTab({ id: 'pivot', title: 'Pivot', icon: 'globe', render(view) {
   root = view; view.classList.add('pv-view');
   bar = h('div', { class: 'pv-bar' });
-  img = h('img', { class: 'pv-img', draggable: 'false', alt: '' });
+  img = h('canvas', { class: 'pv-img', width: 1, height: 1 });
   info = h('div', { class: 'pv-info' }, '');
   stage = h('div', { class: 'pv-stage', tabindex: '0' }, img, info);
   view.append(bar, stage);
