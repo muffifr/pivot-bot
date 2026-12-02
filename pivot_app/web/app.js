@@ -148,8 +148,21 @@ function updateHeader() {
 const Sound = {
   on: true, ctx: null,
   unlock() { try { this.ctx ||= new (window.AudioContext || window.webkitAudioContext)(); if (this.ctx.state === 'suspended') this.ctx.resume(); } catch (e) {} },
-  play() {
+  clip: null, playingUntil: 0,
+  async loadClip() {                                    // the materials sound (pivot_app/web/sounds/materials.mp3)
+    if (this.clip || !this.ctx) return this.clip;
+    try { const r = await fetch('/static/sounds/materials.mp3'); this.clip = await this.ctx.decodeAudioData(await r.arrayBuffer()); } catch (e) { this.clip = null; }
+    return this.clip;
+  },
+  async play() {
     this.unlock(); const c = this.ctx; if (!c) return;
+    if (c.currentTime < this.playingUntil) return;      // still playing: do not stack them
+    const clip = await this.loadClip();
+    if (clip) { const src = c.createBufferSource(); src.buffer = clip; src.connect(c.destination); src.start(); this.playingUntil = c.currentTime + clip.duration; return; }
+    this.beep();
+  },
+  beep() {                                              // fallback if the sound file cannot be loaded
+    const c = this.ctx; if (!c) return;
     const t0 = c.currentTime + 0.05, out = c.createGain(); out.gain.value = 1; out.connect(c.destination);
     for (let i = 0; i < 6; i++) {                       // 3 x two-tone alarm, about 1.8 s
       const o = c.createOscillator(), g = c.createGain(), t = t0 + i * 0.3;
