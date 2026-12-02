@@ -113,11 +113,11 @@ Makes items on Pivot's Items page (`/items`, set in Settings) with **Add item**,
 5. Code = yours, Name = old name with the flavour swapped, **Active** ticked. Version, base qty, unit, routing, dates and
    **Default** are not touched. Then **Save** and **Update cost**.
 
-## The Pivot browser inside the app (Pivot tab)
-**Open Pivot browser** starts the browser and shows it in the **Pivot** tab: a live picture of it, and your clicks, typing,
-scrolling and pasting go to it. You can also watch the bot work there. The real window waits off-screen.
-**Pop out** puts the real window back on your screen; **Bring back in** hides it again (remembered).
-(Works through Chrome's local debugging connection, open only to this app on this PC.)
+## The Pivot browser (own window, or inside the app)
+By default **Open Pivot browser** opens a normal, maximized browser window, like any program.
+Experimental: **Pivot** tab → **Try showing it here** reopens it inside the app's Pivot tab (a live picture; your clicks,
+typing and pasting go to it). **Own window** reopens it normally again. Your Pivot login is kept either way. If the
+Pivot tab cannot reach the browser within 15 seconds, it reopens as its own window by itself.
 
 ## Phone alerts (ntfy)
 **Settings → Phone alerts.** Install the free **ntfy** app on your phone, tap **+**, type the channel name shown in

@@ -104,7 +104,7 @@ def make_args(settings: dict):
         items_url=s.get("items_url") or "https://pivot-erp.com/items",
         boms_url=s.get("boms_url") or "https://pivot-erp.com/production/boms",
         debug_port=int(s.get("_debug_port") or 0), app_origin=s.get("_app_origin") or "",
-        embedded=(s.get("browser_window") or "inside") == "inside")
+        embedded=(s.get("browser_view") or "outside") == "inside")
 
 
 def reader():
@@ -182,8 +182,10 @@ def open_browser(msg):
     print("Browser open. Log into Pivot there if asked, then open a work order.")
     if getattr(args, "embedded", False) and getattr(args, "debug_port", 0) and not args.headless:
         window({"where": "inside"})                  # shown in the app's Pivot tab: park the real window off-screen
-    announce()
-    check_view_link(args)
+        announce()
+        check_view_link(args)
+    else:
+        announce()
 
 
 def check_view_link(args):

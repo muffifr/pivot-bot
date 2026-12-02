@@ -1450,15 +1450,18 @@ OFFSCREEN = -10000          # where the window waits while it is shown inside th
 def launch(p, args):
     # visible browser: page follows the real window size (a fixed viewport cut pages off / left gaps)
     extra = []
-    port = getattr(args, "debug_port", 0)
-    if port and not os.environ.get("PIVOT_TEST_NO_VIEWLINK"):     # env: tests only (simulates a blocked link)     # the app's "Pivot" tab shows this browser through Chrome's own debugging connection (local only)
+    embedded = bool(getattr(args, "embedded", False)) and not args.headless
+    port = getattr(args, "debug_port", 0) if embedded else 0
+    # "own window" (the default) is a plain maximized browser: no debugging link, no extra flags, never moved
+    if port and not os.environ.get("PIVOT_TEST_NO_VIEWLINK"):     # env: tests only (simulates a blocked link)
+        # the app's "Pivot" tab shows this browser through Chrome's own debugging connection (local only)
         extra += [f"--remote-debugging-port={port}", f"--remote-allow-origins={getattr(args, 'app_origin', '')}",
                   # keep drawing while the window is off-screen / covered, or the picture in the app freezes
                   "--disable-features=CalculateNativeWinOcclusion", "--disable-backgrounding-occluded-windows",
                   "--disable-renderer-backgrounding"]
     if args.headless:
         size = {"viewport": {"width": 1400, "height": 900}}
-    elif port and getattr(args, "embedded", False):
+    elif embedded:
         size = {"no_viewport": True}
         # start ON screen (so it picks up the screen's scaling, e.g. 125%), the worker parks it off-screen right after;
         # starting off-screen gave a wrong scale and clicks landed off once the window came back on screen

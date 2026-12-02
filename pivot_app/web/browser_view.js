@@ -1,10 +1,10 @@
 /* Pivot tab: the Pivot browser shown inside the app. The real browser window waits off-screen; this tab shows a live
    picture of it (Chrome screencast) and passes your mouse, keys, scrolling and pasting to it.
-   "Pop out" puts the real window back on screen; "Bring back in" hides it again. */
+   Default is its own normal window; "Try showing it here" reopens it inside this tab, "Own window" reopens it normally. */
 (() => {
 const { h, $ } = App;
 const OFF = -10000;
-let root, img, stage, bar, info, cdp = null, target = null, known = new Set(), meta = null, shown = false, pollT = null, win = 'inside', lastPages = [];
+let root, img, stage, bar, info, cdp = null, target = null, known = new Set(), meta = null, shown = false, pollT = null, win = 'outside', lastPages = [];
 
 class CDP {
   constructor(url) {
@@ -67,11 +67,12 @@ async function fit() {
   if (shown) start();
 }
 async function setWindow(where, quiet) {
-  win = where;
-  await App.api('/api/browser_window', { where });          // the bot moves the window (works even without the link)
-  if (where === 'inside') setTimeout(fit, 600);
-  drawTabs(); if (!quiet) App.toast(where === 'outside' ? 'The Pivot browser is now in its own window' : 'The Pivot browser is back inside the app');
-  if (where === 'outside') status(lastPages.length ? '' : 'The Pivot browser is in its own window (Pop out).');
+  win = where; rescued = where === 'outside' ? rescued : false; blindSince = 0;
+  const r = await App.api('/api/browser_window', { where });   // the browser closes and opens again the other way
+  attach(null); lastPages = []; known = new Set(); drawTabs();
+  if (!quiet) App.toast(r.reopened ? 'Reopening the Pivot browser ' + (where === 'outside' ? 'in its own window' : 'inside the app') + '... (your login is kept)'
+                                   : (where === 'outside' ? 'The Pivot browser will open in its own window' : 'The Pivot browser will open inside the app'), 6000);
+  if (where === 'outside') status(rescueMsg || 'The Pivot browser opens in its own window (the normal way).');
 }
 let blindSince = 0, rescued = false, rescueMsg = '';
 
@@ -94,7 +95,7 @@ async function poll() {
     if (App.state.browser && !lastPages.length && !r.headless) {
       blindSince = blindSince || Date.now();
       const why = (r.link && r.link.ok === false && r.link.text) || r.error || '';
-      if (win === 'outside') status(rescueMsg || 'The Pivot browser is in its own window. Click "Bring back in" to show it here.');
+      if (win === 'outside') status(rescueMsg || 'The Pivot browser is in its own window (the normal way). To try showing it here instead: "Try showing it here" (top right).');
       else if (Date.now() - blindSince > 15000 && !rescued) {
         rescued = true; await setWindow('outside', true);
         rescueMsg = 'Could not show the Pivot browser here' + (why ? ' (' + why + ')' : '') + '. It is open in its own window now. Send a screenshot of this to get it fixed.';
@@ -103,6 +104,7 @@ async function poll() {
       } else if (!rescued) status('Connecting to the Pivot browser...' + (why ? '\n' + why : ''));
     } else { blindSince = 0; if (lastPages.length) rescued = false; }
   }
+  drawTabs();
   pollT = setTimeout(poll, shown ? 1500 : 4000);
 }
 
@@ -114,8 +116,8 @@ function drawTabs() {
     h('button', { class: 'btn small', title: 'Back', onclick: nav('history.back()') }, '←'),
     h('button', { class: 'btn small', title: 'Reload', onclick: () => cdp && cdp.send('Page.reload').catch(() => {}) }, '⟳'),
     win === 'inside'
-      ? h('button', { class: 'btn small', title: 'Show the Pivot browser in its own window again', onclick: () => setWindow('outside') }, '⇱ Pop out')
-      : h('button', { class: 'btn small primary', title: 'Hide the window and show the browser here', onclick: () => setWindow('inside') }, '⇲ Bring back in'));
+      ? h('button', { class: 'btn small', title: 'Reopen the Pivot browser as its own normal window', onclick: () => setWindow('outside') }, '⇱ Own window')
+      : h('button', { class: 'btn small', title: 'Experimental: reopen the Pivot browser shown inside this tab', onclick: () => setWindow('inside') }, '⇲ Try showing it here'));
 }
 
 // ---- input: mouse, wheel, keys, paste -> the browser

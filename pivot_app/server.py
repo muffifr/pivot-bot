@@ -59,7 +59,7 @@ DEFAULT_SETTINGS = {
     "wait_minutes": 60, "poll_seconds": 60, "sync_delay": 5, "default_mode": "ask", "headless": False,
     "update_url": "", "auto_check": True, "sound_alerts": True, "items_url": "https://pivot-erp.com/items",
     "boms_url": "https://pivot-erp.com/production/boms",
-    "browser_window": "inside",          # "inside": shown in the app's Pivot tab; "outside": its own window
+    "browser_view": "outside",           # "outside": its own normal window (default); "inside": shown in the Pivot tab
     # phone alerts (ntfy push app)
     "al_on": False, "al_server": "https://ntfy.sh", "al_topic": "", "al_needs": True, "al_materials": True,
     "al_error": False, "al_done": False, "al_every": 15,
@@ -420,23 +420,29 @@ def api_open_browser(q, body):
         app_port = 8765
     s.update(_debug_port=getattr(CORE, "debug_port", 0), _app_origin=f"http://127.0.0.1:{app_port}")
     CORE.send({"cmd": "open_browser", "settings": s})
-    return {"ok": True, "window": s.get("browser_window", "inside")}
+    return {"ok": True, "window": s.get("browser_view", "outside")}
 
 
 @route("POST", "/api/browser_window")
 def api_browser_window(q, body):
-    where = "outside" if body.get("where") == "outside" else "inside"
-    save_settings({"browser_window": where})
+    """Switch between its own window and inside the app: the browser closes and opens again the other way (your Pivot
+    login is kept). Never moves windows around: that went wrong on Windows (stuck off-screen, wrong scaling)."""
+    where = "inside" if body.get("where") == "inside" else "outside"
+    save_settings({"browser_view": where})
+    reopened = False
     if CORE.alive() and CORE.state.get("browser"):
-        CORE.send({"cmd": "window", "where": where})
-    return {"ok": True, "window": where}
+        CORE.send({"cmd": "close_browser"})
+        CORE.state["browser"] = False
+        api_open_browser(q, {})
+        reopened = True
+    return {"ok": True, "window": where, "reopened": reopened}
 
 
 @route("GET", "/api/pivotview")
 def api_pivotview(q, body):
     """Tabs of the Pivot browser, for the app's Pivot tab (it then talks to the tab directly)."""
     port = getattr(CORE, "debug_port", 0)
-    out = {"port": port, "window": load_settings().get("browser_window", "inside"), "browser": CORE.state.get("browser"),
+    out = {"port": port, "window": load_settings().get("browser_view", "outside"), "browser": CORE.state.get("browser"),
            "link": getattr(CORE, "viewlink", None),
            "headless": bool(load_settings().get("headless")), "pages": []}
     if not port or not CORE.state.get("browser"):
@@ -900,7 +906,7 @@ def api_cal_open(q, body):
     doc = str(body.get("doc") or "").strip()
     it = STORE.data["items"].get(doc, {})
     CORE.send({"cmd": "open_wo", "doc": doc, "href": it.get("href", ""), "settings": load_settings()})
-    return {"ok": True, "window": load_settings().get("browser_window", "inside")}
+    return {"ok": True, "window": load_settings().get("browser_view", "outside")}
 
 
 @route("POST", "/api/calendar/clear")
