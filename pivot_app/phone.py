@@ -29,7 +29,9 @@ _lock = threading.Lock()
 
 
 def new_topic() -> str:
-    return "pivotbot-" + secrets.token_hex(10)          # e.g. pivotbot-3f9a1c0e7b2d4a6f8e10
+    """Short and easy to type, but still yours: pivot-bot-k7m2 (no 0/o/1/l mix-ups)."""
+    abc = "abcdefghijkmnpqrstuvwxyz23456789"
+    return "pivot-bot-" + "".join(secrets.choice(abc) for _ in range(4))
 
 
 def clean_topic(t: str) -> str:
@@ -40,8 +42,8 @@ def send(server: str, topic: str, text: str, kind: str = "test") -> tuple:
     """-> (ok, message). Blocking; call it from a thread."""
     from . import updater as U
     topic = clean_topic(topic)
-    if len(topic) < 12:
-        return False, "Make a channel name first (at least 12 letters/digits): click 'New channel name'."
+    if len(topic) < 5:
+        return False, "Type a channel name first (at least 5 letters/digits), or click 'New channel name'."
     server = (server or DEFAULT_SERVER).strip().rstrip("/")
     if not re.match(r"https?://", server):
         server = "https://" + server
