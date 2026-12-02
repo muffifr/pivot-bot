@@ -27,6 +27,45 @@ from . import __version__
 APP_DIR = Path(__file__).resolve().parent
 ROOT = APP_DIR.parent
 KEEP = {".setup_done", ".pythonw", "work_order.txt", "last_data.txt", "pivot_data"}      # never overwritten
+KEEP_PATHS = {"scripts/work_order.txt", "scripts/last_data.txt"}                            # never overwritten either
+
+# Files that moved or went away in the 4.3 tidy-up (they now live in scripts/ and tools/). Removed from the app folder
+# when the new version starts. Only these exact names: nothing else in the folder is touched.
+OBSOLETE_FILES = ["PivotApp.bat", "PivotApp.sh", "pivot.bat", "pivot.sh", "pivot_entry.py", "release.bat",
+                  "build_exe.bat", "README_APP.md", "README_CLI.md"]
+# test logs that were shipped by mistake in 4.0.0-4.2.0 (runs/<these>); real runs live in pivot_data/runs
+OBSOLETE_RUNS = ["20261201_110325", "20261201_110335", "20261201_114116", "20261201_114156", "20261201_114158",
+                 "20261201_114200", "20261201_124914", "20261201_124944", "20261201_130817", "20261201_130853",
+                 "20261201_131018", "20261201_131839", "20261201_132737", "20261202_052623", "20261202_052652"]
+
+
+def cleanup_obsolete() -> list:
+    """Remove the old copies of moved files. Never raises. Returns what was removed."""
+    gone = []
+    if not (ROOT / "scripts").is_dir() or getattr(sys, "frozen", False):
+        return gone
+    for name in OBSOLETE_FILES:
+        f = ROOT / name
+        try:
+            if f.is_file():
+                f.unlink()
+                gone.append(name)
+        except OSError:
+            pass
+    for name in OBSOLETE_RUNS:
+        d = ROOT / "runs" / name
+        try:
+            if d.is_dir():
+                shutil.rmtree(d)
+                gone.append("runs/" + name)
+        except OSError:
+            pass
+    try:
+        if (ROOT / "runs").is_dir() and not any((ROOT / "runs").iterdir()):
+            (ROOT / "runs").rmdir()
+    except OSError:
+        pass
+    return gone
 MAX_BYTES = 60 * 1024 * 1024
 
 
@@ -183,7 +222,8 @@ def install_zip(data: bytes, data_dir: Path, sha256: str | None = None) -> dict:
             if not n.startswith(prefix):
                 continue
             rel = n[len(prefix):]
-            if not rel or ".." in rel.split("/") or rel.split("/")[0] in KEEP or rel.startswith("__"):
+            if (not rel or ".." in rel.split("/") or rel.split("/")[0] in KEEP or rel.startswith("__")
+                    or (rel in KEEP_PATHS and (ROOT / rel).exists())):
                 continue
             dest = tmp / rel
             dest.parent.mkdir(parents=True, exist_ok=True)

@@ -32,7 +32,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import __version__
-from . import calstore
+from . import calendar_store as calstore
 from . import engine as E
 from . import procconfig as PC
 from . import updater as U
@@ -242,7 +242,7 @@ class Core:
 
     def phone_alerts(self, ev):
         """Phone alerts (ntfy) for the events switched on in Settings."""
-        from . import phone as P
+        from . import phone_alerts as P
         t = ev.get("type")
         if t not in ("ask", "alert", "job"):
             return
@@ -477,7 +477,7 @@ def remember(**values):
 
 @route("POST", "/api/phone/test")
 def api_phone_test(q, body):
-    from . import phone as P
+    from . import phone_alerts as P
     s = load_settings()
     ok, msg = P.send(body.get("al_server") or s.get("al_server"), body.get("al_topic") or s.get("al_topic"),
                      "Test alert: phone alerts work.")
@@ -486,7 +486,7 @@ def api_phone_test(q, body):
 
 @route("GET", "/api/phone/topic")
 def api_phone_topic(q, body):
-    from . import phone as P
+    from . import phone_alerts as P
     return {"topic": P.new_topic()}
 
 
@@ -1126,6 +1126,12 @@ def existing_instance():
 
 
 def main(argv=None):
+    try:
+        gone = U.cleanup_obsolete()
+        if gone:
+            print("Tidied the app folder (moved to scripts/ and tools/): " + ", ".join(gone), flush=True)
+    except Exception:
+        pass
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8765)

@@ -13,10 +13,10 @@ Start. The bot works in its own Chromium window. Everything runs on your compute
   running just opens another window on the same app.
 - The window is Microsoft Edge (or Chrome) in "app mode", with no tabs or address bar. If neither is found it opens a normal
   browser tab instead.
-- If something does not start: double-click `PivotApp.bat` (same app, with a console window you can read), and look at
+- If something does not start: double-click `scripts\Start with console.bat` (same app, with a console window you can read), and look at
   `pivot_data\app.log`.
-- **Mac/Linux:** `sh PivotApp.sh`
-- The old command-line version still works: `pivot.bat` (see `README_CLI.md`).
+- **Mac/Linux:** `sh scripts/start.sh`
+- The old command-line version still works: `scripts\cli.bat` (see `scripts/README.md`).
 
 ## The quantity rule
 If **Planned quantity** is blank the bot scales the BOM's own quantity by the drums you entered:
@@ -56,12 +56,24 @@ The **Calendar** tab shows a month view of your work orders, read from Pivot's *
 - Before a run the bot compares your list with the steps on the work order in Pivot and warns about steps that are not in your
   list (they will not be run) or a different order. Changes are saved in `pivot_data/config.json` and kept by updates.
 
+## What is in the folder
+| | |
+|---|---|
+| `Start Pivot Bot.vbs` | starts the app (the desktop shortcut points here) |
+| `Setup.bat` | first-time setup (runs by itself the first time) |
+| `Create Desktop Shortcut.vbs` | puts a Pivot Bot icon on your Desktop |
+| `run_app.py`, `requirements.txt` | used by the above; do not move |
+| `pivot_app/` | the app itself (Python + the panel in `pivot_app/web/`) |
+| `pivot_data/` | **your data**: settings, templates, runs, calendar, Pivot login. Never touched by updates |
+| `scripts/` | extras: start with a console window, the old command-line version (`cli.bat`, `work_order.txt`) |
+| `tools/` | only in the GitHub copy: publishing releases, building an .exe |
+
 ## Updates
 Updates reach the app from a link **you** host, so nothing is installed from anywhere else.
 
 **Publishing with GitHub (recommended).** This folder is a git repository with a GitHub Action
 (`.github/workflows/release.yml`). It lives at https://github.com/muffifr/pivot-bot (must be **public** so the apps can download without logging in):
-- Publish an update: `python tools/release.py 2.3.3 "What changed"` (or `release.bat 2.3.3 "What changed"`).
+- Publish an update: `python tools/release.py 2.3.3 "What changed"` (or `tools\release.bat 2.3.3 "What changed"`).
   It sets the version, commits and pushes; GitHub tags `v2.3.3` and builds `pivot-app.zip` + `version.json` into a Release.
 - Update link to paste in each app (once): `https://github.com/YOU/REPO/releases/latest/download/version.json`
 - The version number must go up every time, or the apps will not offer it.
@@ -147,7 +159,11 @@ The app is built in small parts so features can be added without touching the re
 | a new rule (how outputs are computed, new sheet fields) | `pivot_app/engine.py` (`build_plan`, `parse_text_content`) |
 | a new thing the bot can do in Pivot | `pivot_app/engine.py` (Playwright steps) + a `@command("name")` in `pivot_app/worker.py` |
 | a new API endpoint | `@route("POST", "/api/...")` in `pivot_app/server.py` |
-| something read from Pivot for the calendar | `pivot_app/pivot_reader.py` |
+| something read from Pivot for the calendar | `pivot_app/calendar_reader.py` (cache: `calendar_store.py`, tab: `web/calendar.js`) |
+| creating items / item templates | `pivot_app/items.py`, `web/items.js` |
+| new BOM for another flavour | `pivot_app/boms.py`, `web/boms.js` |
+| phone alerts (ntfy) | `pivot_app/phone_alerts.py`, `web/phone_alerts.js` |
+| the Pivot browser inside the app (Pivot tab) | `web/browser_view.js` (+ `launch` in `engine.py`) |
 | how updates work | `pivot_app/updater.py` |
 | the process list and rules (defaults, options) | `pivot_app/procconfig.py`, `pivot_app/web/processes.js` |
 | a new tab in the panel | `App.addTab({...})` in `pivot_app/web/app.js` |
@@ -160,6 +176,6 @@ object, so the same engine runs from the terminal or from the panel.
 ## Limits
 - Tested here against an imitation of the Pivot screens, with automated checks of the panel (form, plan, dialogs, Stop,
   Force stop). Not yet used on your live Pivot beyond what we saw in your reports.
-- The Windows-specific parts (killing the process tree with taskkill, opening folders) and `build_exe.bat` could not be tested
+- The Windows-specific parts (killing the process tree with taskkill, opening folders) and `tools/build_exe.bat` could not be tested
   from here.
 - The panel listens on 127.0.0.1 only and uses a random token, so other websites and other computers cannot control it.

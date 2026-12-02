@@ -238,7 +238,7 @@ def _in_new_tab():
 @command("sync_list")
 def sync_list(msg):
     """Read the whole Work Orders list from Pivot (in its own tab) for the calendar."""
-    from . import pivot_reader as R
+    from . import calendar_reader as R
     if not browser_alive():
         send(type="sync", state="error", text="Open the Pivot browser first.")
         return
@@ -278,7 +278,7 @@ def sync_list(msg):
 @command("sync_details")
 def sync_details(msg):
     """Open the given work orders (read-only) and read their steps."""
-    from . import pivot_reader as R
+    from . import calendar_reader as R
     if not browser_alive():
         send(type="sync", state="error", text="Open the Pivot browser first.")
         return
@@ -342,7 +342,7 @@ def create_items(msg):
 @command("make_bom")
 def make_bom(msg):
     """Make a new BOM for another flavour by duplicating a base BOM (BOMs tab)."""
-    from . import bom as B
+    from . import boms as B
     if not browser_alive():
         send(type="job", state="error", text="The Pivot browser is not open. Click 'Open Pivot browser' first.")
         return
@@ -368,7 +368,7 @@ def make_bom(msg):
 @command("open_wo")
 def open_wo(msg):
     """Calendar: show one work order in the Pivot browser (its saved link, else found in the Work Orders list)."""
-    from . import pivot_reader as R
+    from . import calendar_reader as R
     if not browser_alive():
         send(type="sync", state="error", text="Open the Pivot browser first.")
         return

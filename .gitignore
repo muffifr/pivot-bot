@@ -7,3 +7,4 @@ last_data.txt
 dist/
 build/
 *.spec
+runs/

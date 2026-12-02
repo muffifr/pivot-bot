@@ -31,7 +31,7 @@ jobs:
         run: |
           mkdir -p /tmp/pkg/pivot-app
           git archive HEAD | tar -x -C /tmp/pkg/pivot-app
-          rm -rf /tmp/pkg/pivot-app/.github /tmp/pkg/pivot-app/.gitignore
+          rm -rf /tmp/pkg/pivot-app/.github /tmp/pkg/pivot-app/.gitignore /tmp/pkg/pivot-app/tools /tmp/pkg/pivot-app/CLAUDE.md
           (cd /tmp/pkg && zip -qr -X "$GITHUB_WORKSPACE/pivot-app.zip" pivot-app)
       - name: Build version.json
         if: steps.v.outputs.skip != '1'

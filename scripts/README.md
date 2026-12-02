@@ -1,3 +1,5 @@
+> Run these in the `scripts` folder: `cli.bat` (Windows) or `sh cli.sh` (Mac/Linux). `work_order.txt` and `last_data.txt` live here too.
+
 # Pivot work order bot (free, Playwright)
 
 Fills in a Pivot work order for you: header, Save > Submit > Approve > Release, then each operation
@@ -21,14 +23,14 @@ It is a fixed script, not an AI, so it is fast. When something does not look the
 
 ### A. Type it in the terminal (no files, no photo)
 ```
-python pivot_entry.py --interactive
+cli --interactive
 ```
 It asks for the production item, BOM, date, quantity, the sheet numbers and any outputs you give yourself.
 
 ### B. A plain text file (easiest to edit)
 Open `work_order.txt` in Notepad (or any text editor), type the values after each colon, save, then:
 ```
-python pivot_entry.py --data work_order.txt
+cli --data work_order.txt
 ```
 The bot reads the text file itself, so there is nothing to convert. Copy the file for each new work order.
 
@@ -78,7 +80,7 @@ Open a terminal in this folder (type `cmd` in the folder's address bar) and type
 pivot
 ```
 (Typing `start` would not work: Windows already has a built-in command called `start`, so the launcher is named
-`pivot`. You can rename `pivot.bat` to anything else you like.)
+`cli`. You can rename `cli.bat` to anything else you like.)
 
 The Playwright browser opens and the bot shows its commands. Log into Pivot in that browser (it remembers you), then:
 
@@ -109,10 +111,10 @@ You can also set the mode when starting: `pivot --auto`.
 
 ### Single commands (without the console)
 ```
-python pivot_entry.py --data work_order.txt --dry-run     # shows the plan only, no browser
-python pivot_entry.py --data work_order.txt               # the real run (asks questions)
-python pivot_entry.py --data work_order.txt --auto        # the real run, unattended
-python pivot_entry.py --data work_order.txt --resume      # work order already released: just do the operations
+cli --data work_order.txt --dry-run     # shows the plan only, no browser
+cli --data work_order.txt               # the real run (asks questions)
+cli --data work_order.txt --auto        # the real run, unattended
+cli --data work_order.txt --resume      # work order already released: just do the operations
 ```
 
 ### What a run does
@@ -139,7 +141,7 @@ Send me the report plus that run folder and I can fix the script.
 
 To show me a screen I have not seen (for example what appears after "Start run"), open that screen and run:
 ```
-python pivot_entry.py --probe
+cli --probe
 ```
 
 ## 5. Honest limits

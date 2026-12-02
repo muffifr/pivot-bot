@@ -6,11 +6,11 @@ Enters a production work order into Pivot ERP from data you type (a plain text f
 interactive prompts) - no photo needed. If you do have a photo of the sheet,
 get the numbers out of it first (see README.md), then use them here.
 
-  python pivot_entry.py --interactive              # answer questions in the terminal
-  python pivot_entry.py --data work_order.txt       # data from a plain text file
-  python pivot_entry.py --data work_order.txt --dry-run   # check the data/plan, no browser
-  python pivot_entry.py --data work_order.txt --resume    # work order already released: continue operations
-  python pivot_entry.py --probe                    # dump what is on screen (for troubleshooting)
+  scripts/cli.bat --interactive              # answer questions in the terminal
+  scripts/cli.bat --data work_order.txt       # data from a plain text file
+  scripts/cli.bat --data work_order.txt --dry-run   # check the data/plan, no browser
+  scripts/cli.bat --data work_order.txt --resume    # work order already released: continue operations
+  scripts/cli.bat --probe                    # dump what is on screen (for troubleshooting)
 
 Whenever a step does not work as expected the bot saves a debug bundle (screenshot,
 html, list of controls) in runs/<timestamp>/ and asks you to do that step by hand,

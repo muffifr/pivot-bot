@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from . import calstore
+from . import calendar_store as calstore
 from . import engine as E
 
 TABLES_JS = """() => [...document.querySelectorAll('table')].filter(t => t.offsetParent !== null).map(t => ({
