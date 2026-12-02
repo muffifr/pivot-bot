@@ -1,0 +1,29 @@
+[05:26:23] New BOM for Mango from base 'BOM-001-A-Bites', code 
+[05:26:23] opening Bills of material: http://127.0.0.1:9944/production/boms/
+[05:26:24] OK   BOM list open
+[05:26:25] base BOM: BOM-001-A-Bites  |  APPLE BITES  |  SFG134 — Leather Bites - Apple
+[05:26:25] replacing flavour 'Apple' with 'Mango'
+[05:26:27] new BOM code: BOM-001-M-Bites
+[05:26:30] OK   duplicated (copy form open, code BOM-001-A-Bites-COPY)
+[05:26:31] production item: SFG234 — Leather Bites - Mango
+[05:26:31] OK   header code BOM-001-M-Bites, name MANGO BITES, active
+[05:26:40] OK   swap line 1 RM144 — Apple Puree Aseptic - Drum -> RM090 — Mango Puree Drum
+[05:26:43] OK   swap line 2 SFG120 — Apple Pulp -> SFG220 — Mango Pulp
+[05:26:45] OK   swap line 3 SFG120 — Apple Pulp -> SFG220 — Mango Pulp
+[05:26:47] OK   swap line 8 SFG131 — Recipe Mix - Apple -> SFG231 — Recipe Mix - Mango
+[05:26:48] (auto-confirmed) Save the new BOM?
+Code BOM-001-M-Bites
+Name MANGO BITES
+Item Leather Bites - Mango
+Active: yes
+Swapped:
+  RM144 — Apple Puree Aseptic - Drum -> RM090 — Mango Puree Drum
+  SFG120 — Apple Pulp -> SFG220 — Mango Pulp
+  SFG120 — Apple Pulp -> SFG220 — Mango Pulp
+  SFG131 — Recipe Mix - Apple -> SFG231 — Recipe Mix - Mango
+[05:26:49] OK   saved BOM BOM-001-M-Bites
+[05:26:50] message after Update cost: Costs updated
+[05:26:50] OK   update cost (popup after Save)
+[05:26:51] message after Update cost: Costs updated
+[05:26:51] OK   update cost (again, button next to Save)
+[05:26:51] Stopped because: finished: BOM BOM-001-M-Bites saved

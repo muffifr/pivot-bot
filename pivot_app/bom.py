@@ -341,6 +341,67 @@ def duplicate(page, run, base_row):
     run.ok("duplicated", f"(copy form open, code {code_box.input_value()})")
 
 
+def initials(flavour: str) -> str:
+    """'Mango Chaunsa' -> 'MC', 'Falsa Peri Punch' -> 'FPP'."""
+    return "".join(w[0] for w in re.findall(r"[A-Za-z0-9]+", flavour or "")).upper()
+
+
+def suggest_code(base_code: str, old_fl: str, new_fl: str) -> str:
+    """New BOM code from the base one: the old flavour's letters become the new one's.
+    BOM-001-A-Bites (Apple) + Mango -> BOM-001-M-Bites;  BOM-001-MC-Bites (Mango Chaunsa) + Guava -> BOM-001-G-Bites.
+    Also works when the code spells the flavour out. '' if the code shows neither."""
+    old_i, new_i = initials(old_fl), initials(new_fl)
+    parts = (base_code or "").split("-")
+    hits = [n for n, p in enumerate(parts) if old_i and p.upper() == old_i]
+    if len(hits) == 1:
+        p = parts[hits[0]]
+        parts[hits[0]] = new_i if p.isupper() else new_i.lower() if p.islower() else new_i
+        return "-".join(parts)
+    if has_flavour(base_code, old_fl):
+        return swap(base_code, old_fl, new_fl).replace(" ", "-")
+    return ""
+
+
+def code_exists(page, code: str) -> bool:
+    """Is there a BOM with exactly this code in Pivot's list? (uses the list's Search box)"""
+    box = (_visible_first(page.get_by_placeholder(re.compile("search", re.I)))
+           or _visible_first(page.get_by_label(re.compile(r"^\s*search", re.I))))
+    if box is None:
+        return False
+    box.fill("")
+    box.press_sequentially(code, delay=10)
+    _settle(page, 1.0)
+    E.until(lambda: all(code.lower() in (r["code"] + " " + r["name"]).lower() for r in list_rows(page)), 8)
+    return any(r["code"].lower() == code.lower() for r in list_rows(page))
+
+
+def choose_code(page, run, base_code, old_fl, new_fl, typed=""):
+    """The code you typed, or a suggested one you confirm. Never one that already exists in Pivot."""
+    code = typed.strip()
+    sug = suggest_code(base_code, old_fl, new_fl)
+    while True:
+        if not code:
+            a = run.io.ask("text", f"New BOM code? Base is {base_code}." + (f"\nSuggested: {sug}" if sug else ""),
+                           ([("ok", f"Use {sug}")] if sug else []) + [("q", "Stop here")], allow_text=True,
+                           placeholder="e.g. " + (sug or "BOM-001-M-Bites"), default="")
+            if a == "q":
+                run.stopped = "you stopped at the new BOM code"
+                raise E.Quit()
+            code = sug if a == "ok" else a.strip()
+        if code_exists(page, code):
+            run.log(f"BOM code {code} already exists in Pivot: asking for another")
+            sug = "" if sug == code else sug
+            a = run.io.ask("text", f"A BOM with code {code} already exists in Pivot. Type another code.",
+                           [("q", "Stop here")], allow_text=True, placeholder="New BOM code")
+            if a == "q":
+                run.stopped = f"BOM code {code} already exists"
+                raise E.Quit()
+            code = a.strip()
+            continue
+        run.log(f"new BOM code: {code}")
+        return code
+
+
 def make_bom(page, args, req, auto, io=None):
     """req: {base, flavour, code}. Returns the Run."""
     run = E.Run(args, auto, io)
@@ -368,6 +429,8 @@ def make_bom(page, args, req, auto, io=None):
             raise E.Quit()
         run.log(f"replacing flavour '{old_fl}' with '{new_fl}'")
 
+        new_code = choose_code(page, run, base["code"], old_fl, new_fl, new_code)
+        find_base(page, run, base["code"])                      # back to the base row (the code check searched)
         duplicate(page, run, base)
 
         # ---- header

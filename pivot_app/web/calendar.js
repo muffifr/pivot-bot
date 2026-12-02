@@ -52,7 +52,9 @@ function draw() {
   else {
     right.append(h('div', { class: 'toolbar' }, h('button', { class: 'btn small', id: 'cal-steps', onclick: () => details(list.map(x => x.doc)) }, 'Load steps for this day')));
     list.sort((a, b) => a.doc.localeCompare(b.doc)).forEach(it => right.append(h('div', { class: 'wo' },
-      h('div', { class: 'wo-top' }, h('b', {}, it.doc), h('span', { class: 'chip ' + statusClass(it) }, it.status || '?')),
+      h('div', { class: 'wo-top' }, h('b', {}, it.doc), h('span', { style: 'display:flex;gap:6px;align-items:center' },
+        h('button', { class: 'btn small', title: 'Show this work order in the Pivot browser', onclick: () => openWo(it.doc) }, 'Open in Pivot'),
+        h('span', { class: 'chip ' + statusClass(it) }, it.status || '?'))),
       h('div', { class: 'wo-item' }, it.item || '(item not read)'),
       h('div', { class: 'wo-step' }, it.step_error ? h('span', { class: 'err' }, 'Could not load steps: ' + it.step_error)
         : it.step ? ['Step: ', h('b', {}, it.step)] : h('span', { class: 'hint' }, 'Step not loaded yet (use "Load steps for this day")')),
@@ -61,6 +63,13 @@ function draw() {
   }
   root.replaceChildren(h('div', { class: 'cal-layout' }, left, right));
   gate();
+}
+async function openWo(doc) {
+  if (!App.state.browser) return App.toast('Open the Pivot browser first', 4000);
+  if (App.state.job === 'running') return App.toast('A run is in progress: wait for it to finish', 4000);
+  const r = await App.api('/api/calendar/open', { doc });
+  if (r.ok === false) return App.toast(r.error, 5000);
+  if (r.window !== 'outside' && App.tabs.pivot) App.show('pivot');
 }
 async function sync() { const r = await App.api('/api/calendar/sync', {}); if (r.ok === false) App.toast(r.error, 5000); }
 async function details(docs) { const r = await App.api('/api/calendar/details', { docs }); if (r.ok === false) App.toast(r.error, 5000); }

@@ -5,9 +5,9 @@ const F = JSON.parse(localStorage.getItem('pivot_bom_form') || '{}');
 const keep = () => { try { localStorage.setItem('pivot_bom_form', JSON.stringify(F)); } catch (e) {} };
 function gate() {
   const b = $('#bom-start'); if (!b) return;
-  const full = ['base', 'flavour', 'code'].every(k => (F[k] || '').trim());
+  const full = ['base', 'flavour'].every(k => (F[k] || '').trim());
   b.disabled = !(App.state.browser && App.state.job !== 'running' && full);
-  b.title = !App.state.browser ? 'Open the Pivot browser first' : App.state.job === 'running' ? 'A job is running' : !full ? 'Fill in all three boxes' : '';
+  b.title = !App.state.browser ? 'Open the Pivot browser first' : App.state.job === 'running' ? 'A job is running' : !full ? 'Fill in the base BOM and the flavour' : '';
 }
 function field(label, key, ph, hint, list) {
   const i = h('input', { type: 'text', value: F[key] || '', placeholder: ph, list: list || '', autocomplete: 'off' });
@@ -19,7 +19,7 @@ async function start() {
   const tpl = F.items ? TPL.find(t => t.name === F.tpl) || TPL[0] : null;
   if (F.items && !tpl) return App.toast('No item template: make one on the Items tab first', 6000);
   const first = tpl ? `First the items: template ${tpl.name}, ${tpl.items.length} items\n` : '';
-  if (App.mode() === 'ask' && !(await App.confirm(tpl ? 'Make the items and the BOM?' : 'Make the new BOM?', `${first}Base BOM: ${F.base}\nNew flavour: ${F.flavour}\nNew code: ${F.code}`, 'Start'))) return;
+  if (App.mode() === 'ask' && !(await App.confirm(tpl ? 'Make the items and the BOM?' : 'Make the new BOM?', `${first}Base BOM: ${F.base}\nNew flavour: ${F.flavour}\nNew code: ${(F.code || '').trim() || '(suggested by the bot)'}`, 'Start'))) return;
   const r = await App.api('/api/boms/run', { base: F.base, flavour: F.flavour, code: F.code, auto: App.mode() === 'auto', make_items: !!tpl, template: tpl });
   if (!r.ok) return App.toast(r.error, 6000);
   App.show('run');
@@ -38,7 +38,7 @@ App.addTab({ id: 'boms', title: 'BOMs', icon: 'boms', after: 'items', onShow: ()
   drawItemsBox();
   view.append(h('div', { class: 'card', style: 'max-width:760px' }, h('h3', {}, 'New BOM for another flavour', h('small', {}, 'duplicates a BOM in Pivot and edits the copy')),
     field('Base BOM (code or name)', 'base', 'e.g. BOM-001-A-Bites', 'The BOM to copy. The original is never changed: Pivot\'s Duplicate makes an unsaved copy.', 'recent-base_bom'),
-    h('div', { class: 'two' }, field('New flavour', 'flavour', 'e.g. Mango', '', 'recent-flavour'), field('New BOM code', 'code', 'e.g. BOM-001-M-Bites', '', 'recent-bom_code')),
+    h('div', { class: 'two' }, field('New flavour', 'flavour', 'e.g. Mango', '', 'recent-flavour'), field('New BOM code (optional)', 'code', 'blank = the bot suggests one', 'Blank: made from the base code, e.g. BOM-001-A-Bites + Mango = BOM-001-M-Bites. You confirm it.', 'recent-bom_code')),
     itemsBox,
     h('div', { class: 'hint' }, 'The bot then: asks you to confirm the old flavour, swaps every item with the old flavour for the same item with the new one (production item too), asks the quantity of each Mixing input, lets you add Mixing inputs, sets code, name (flavour swapped) and Active, saves, then Update cost. Version, base qty, unit, routing, dates and Default are not touched.'),
     h('div', { class: 'toolbar', style: 'margin-top:12px' }, h('button', { class: 'btn primary', id: 'bom-start', onclick: start }, 'Start'))));

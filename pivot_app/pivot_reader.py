@@ -12,7 +12,8 @@ from . import engine as E
 
 TABLES_JS = """() => [...document.querySelectorAll('table')].filter(t => t.offsetParent !== null).map(t => ({
   headers: [...t.querySelectorAll('thead th')].map(h => h.innerText.trim()),
-  rows: [...t.querySelectorAll('tbody tr')].map(r => [...r.querySelectorAll('td')].map(c => c.innerText.trim().replace(/\\s+/g, ' ')))
+  rows: [...t.querySelectorAll('tbody tr')].map(r => [...r.querySelectorAll('td')].map(c => c.innerText.trim().replace(/\\s+/g, ' '))),
+  links: [...t.querySelectorAll('tbody tr')].map(r => { const a = r.querySelector('a[href]'); return a ? a.href : ''; })
 }))"""
 
 COLS = {
@@ -140,9 +141,10 @@ def read_list(page, log, max_pages=300):
         if sig in seen_sig:
             break
         seen_sig.add(sig)
-        for r in t["rows"]:
+        links = t.get("links") or []
+        for n, r in enumerate(t["rows"]):
             if len(r) > max(cols.values()):
-                rows.append({k: r[i] for k, i in cols.items()})
+                rows.append(dict({k: r[i] for k, i in cols.items()}, href=links[n] if n < len(links) else ""))
         log(f"read page {pageno}: {len(t['rows'])} rows (total {len(rows)}{f' of {total}' if total else ''})")
         if total and len(rows) >= total:
             break
@@ -167,7 +169,8 @@ def to_records(raw_rows):
         if not iso:
             undated += 1
         out.append({"doc": r.get("doc", "").strip(), "date": iso, "item": r.get("item", ""), "status": r.get("status", ""),
-                    "qty": r.get("qty", ""), "bom": r.get("bom", ""), "step": stage_step(r.get("stage", ""), r.get("progress", ""))})
+                    "qty": r.get("qty", ""), "bom": r.get("bom", ""), "step": stage_step(r.get("stage", ""), r.get("progress", "")),
+                    "href": r.get("href", "")})
     return out, undated, order
 
 

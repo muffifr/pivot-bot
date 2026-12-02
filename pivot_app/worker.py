@@ -365,6 +365,33 @@ def make_bom(msg):
          warnings=run.warnings, results=run.results)
 
 
+@command("open_wo")
+def open_wo(msg):
+    """Calendar: show one work order in the Pivot browser (its saved link, else found in the Work Orders list)."""
+    from . import pivot_reader as R
+    if not browser_alive():
+        send(type="sync", state="error", text="Open the Pivot browser first.")
+        return
+    doc, href = msg.get("doc", ""), msg.get("href", "")
+    page = E.live_page(STATE["ctx"])
+    try:
+        if href:
+            page.goto(href)
+        else:
+            args = make_args(msg.get("settings"))
+            R.set_delay(min(args.sync_delay, 3))
+            send(type="sync", state="running", text=f"Looking for {doc} in the Work Orders list...")
+            R.open_work_orders(page, args.work_orders_url, lambda m: None)
+            row = R.locate_row(page, doc, lambda m: None)
+            if row is None:
+                raise R.ReaderError(f"{doc} was not found in the Work Orders list.")
+            link = row.locator("a", has_text=doc)
+            (link.first if link.count() else row).click()
+        send(type="sync", state="done", text=f"{doc} is open in the Pivot browser")
+    except Exception as e:
+        send(type="sync", state="error", text=f"Could not open {doc}: {e}")
+
+
 @command("read_processes")
 def read_processes(msg):
     """Read the step names/order from the work order that is open in the Pivot browser."""

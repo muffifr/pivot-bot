@@ -91,7 +91,7 @@ class Store:
                     continue
                 old = self.data["items"].get(doc, {})
                 new = dict(old)
-                for k in ("date", "item", "status", "qty", "bom"):
+                for k in ("date", "item", "status", "qty", "bom", "href"):
                     if r.get(k) not in (None, ""):
                         new[k] = r[k]
                 new["doc"], new["source"] = doc, source

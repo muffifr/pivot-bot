@@ -558,7 +558,7 @@ def api_boms_run(q, body):
     if not CORE.alive() or not CORE.state["browser"]:
         return {"ok": False, "error": "Open the Pivot browser first."}
     req = {k: str(body.get(k) or "").strip() for k in ("base", "flavour", "code")}
-    missing = [n for k, n in (("base", "base BOM"), ("flavour", "new flavour"), ("code", "new BOM code")) if not req[k]]
+    missing = [n for k, n in (("base", "base BOM"), ("flavour", "new flavour")) if not req[k]]
     if missing:
         return {"ok": False, "error": "Fill in: " + ", ".join(missing)}
     items = None
@@ -847,6 +847,15 @@ def api_cal_details(q, body):
     docs = [d for d in (body.get("docs") or []) if d]
     CORE.send({"cmd": "sync_details", "docs": docs, "settings": load_settings()})
     return {"ok": True}
+
+
+@route("POST", "/api/calendar/open")
+def api_cal_open(q, body):
+    _need_browser()
+    doc = str(body.get("doc") or "").strip()
+    it = STORE.data["items"].get(doc, {})
+    CORE.send({"cmd": "open_wo", "doc": doc, "href": it.get("href", ""), "settings": load_settings()})
+    return {"ok": True, "window": load_settings().get("browser_window", "inside")}
 
 
 @route("POST", "/api/calendar/clear")
