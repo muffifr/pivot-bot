@@ -180,6 +180,8 @@ def open_browser(msg):
     STATE["ctx"] = ctx
     page.goto(args.url)
     print("Browser open. Log into Pivot there if asked, then open a work order.")
+    if getattr(args, "embedded", False) and getattr(args, "debug_port", 0) and not args.headless:
+        window({"where": "inside"})                  # shown in the app's Pivot tab: park the real window off-screen
     announce()
     check_view_link(args)
 

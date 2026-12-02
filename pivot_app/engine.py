@@ -1460,7 +1460,9 @@ def launch(p, args):
         size = {"viewport": {"width": 1400, "height": 900}}
     elif port and getattr(args, "embedded", False):
         size = {"no_viewport": True}
-        extra += [f"--window-position={OFFSCREEN},{OFFSCREEN}", "--window-size=1400,900"]
+        # start ON screen (so it picks up the screen's scaling, e.g. 125%), the worker parks it off-screen right after;
+        # starting off-screen gave a wrong scale and clicks landed off once the window came back on screen
+        extra += ["--window-position=40,40", "--window-size=1400,900"]
     else:
         size = {"no_viewport": True}
         extra += ["--start-maximized"]
