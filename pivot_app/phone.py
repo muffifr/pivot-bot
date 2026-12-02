@@ -1,56 +1,89 @@
-"""Phone alerts on WhatsApp through CallMeBot (free service: https://www.callmebot.com).
+"""Phone alerts through ntfy (free push app: https://ntfy.sh, Android and iPhone, no account).
 
-One-time setup on the phone gives an API key; the number and key go in Settings. The app sends a message when the
-bot needs you, is waiting for materials, stopped with an error, or finished (each can be switched on/off).
-Messages go: this PC -> api.callmebot.com -> your WhatsApp. Nothing else is sent anywhere.
+The app makes a long random channel name ("topic"); you subscribe to it once in the ntfy app on your phone. Alerts:
+the bot needs you, waiting for materials, stopped with an error, finished (each can be switched on/off in Settings).
+Messages go: this PC -> the ntfy server -> your phone. Anyone who knows the exact channel name could read them, which
+is why the name is long and random.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
+import secrets
 import threading
 import time
-import urllib.parse
 import urllib.request
 
-API = os.environ.get("PIVOT_CALLMEBOT_API") or "https://api.callmebot.com/whatsapp.php"   # env: for tests only
-KINDS = {"needs": "wa_needs", "materials": "wa_materials", "error": "wa_error", "done": "wa_done"}
+DEFAULT_SERVER = os.environ.get("PIVOT_NTFY_SERVER") or "https://ntfy.sh"     # env: for tests only
+KINDS = {"needs": "al_needs", "materials": "al_materials", "error": "al_error", "done": "al_done"}
+STYLE = {   # title, priority (5 = urgent: loud, breaks through), tag (emoji in the notification)
+    "needs": ("Pivot Bot needs you", "5", "raising_hand"),
+    "materials": ("Waiting for materials", "5", "package"),
+    "error": ("Pivot Bot stopped", "5", "x"),
+    "done": ("Pivot Bot finished", "3", "white_check_mark"),
+    "test": ("Pivot Bot", "4", "bell"),
+}
 _last = {}                      # throttle: key -> time sent
 _lock = threading.Lock()
 
 
-def clean_phone(p: str) -> str:
-    d = re.sub(r"[^\d]", "", str(p or ""))
-    return "+" + d if d else ""
+def new_topic() -> str:
+    return "pivotbot-" + secrets.token_hex(10)          # e.g. pivotbot-3f9a1c0e7b2d4a6f8e10
 
 
-def send(phone: str, key: str, text: str) -> tuple:
+def clean_topic(t: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "", str(t or ""))[:64]
+
+
+def send(server: str, topic: str, text: str, kind: str = "test") -> tuple:
     """-> (ok, message). Blocking; call it from a thread."""
     from . import updater as U
-    phone, key = clean_phone(phone), str(key or "").strip()
-    if not phone or not key:
-        return False, "Fill in your WhatsApp number and the CallMeBot key first."
-    url = API + "?" + urllib.parse.urlencode({"phone": phone, "text": text[:900], "apikey": key})
+    topic = clean_topic(topic)
+    if len(topic) < 12:
+        return False, "Make a channel name first (at least 12 letters/digits): click 'New channel name'."
+    server = (server or DEFAULT_SERVER).strip().rstrip("/")
+    if not re.match(r"https?://", server):
+        server = "https://" + server
+    url = f"{server}/{topic}"
+    title, prio, tag = STYLE.get(kind, STYLE["test"])
+    data = text[:3000].encode("utf-8")
+    headers = {"Title": title, "Priority": prio, "Tags": tag, "User-Agent": "PivotBot-Alerts"}
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "PivotBot-Alerts"})
-        with urllib.request.urlopen(req, timeout=30, context=U._ssl_context()) as r:
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=20, context=U._ssl_context()) as r:
             body = r.read(20000).decode("utf-8", "replace")
     except Exception as e:
-        try:
-            body = U._fetch_curl(url, 20000).decode("utf-8", "replace")
-        except Exception as e2:
-            return False, f"Could not reach CallMeBot: {e}" + (f" / {e2}" if str(e2) != "no curl" else "")
-    plain = re.sub(r"<[^>]+>", " ", body)
-    plain = re.sub(r"\s+", " ", plain).strip()
-    if re.search(r"queued|sent|will be sent", plain, re.I) and not re.search(r"invalid|error|not ", plain, re.I):
-        return True, "Message sent"
-    return False, "CallMeBot says: " + (plain[:200] or "no answer")
+        body = _curl(url, data, headers)
+        if body is None:
+            return False, f"Could not reach {server}: {e}"
+    try:
+        if json.loads(body).get("id"):
+            return True, "Alert sent"
+    except ValueError:
+        pass
+    return False, "ntfy says: " + re.sub(r"\s+", " ", body)[:200]
+
+
+def _curl(url, data, headers):
+    """Fallback for PCs whose Python cannot check certificates: Windows' curl.exe."""
+    import shutil
+    import subprocess
+    curl = shutil.which("curl.exe" if os.name == "nt" else "curl")
+    if not curl:
+        return None
+    cmd = [curl, "-sS", "--max-time", "20", "--data-binary", "@-"]
+    for k, v in headers.items():
+        cmd += ["-H", f"{k}: {v}"]
+    r = subprocess.run(cmd + [url], input=data, capture_output=True,
+                       **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}))
+    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
 
 
 def notify(settings: dict, kind: str, text: str, throttle_key: str = "", every_min: float = 0, log=None):
     """Send `text` if alerts and this kind are switched on. Never blocks, never raises."""
     s = settings or {}
-    if not s.get("wa_on") or not s.get(KINDS.get(kind, ""), False):
+    if not s.get("al_on") or not s.get(KINDS.get(kind, ""), False):
         return
     if throttle_key:
         with _lock:
@@ -60,7 +93,7 @@ def notify(settings: dict, kind: str, text: str, throttle_key: str = "", every_m
             _last[throttle_key] = time.time()
 
     def go():
-        ok, msg = send(s.get("wa_phone"), s.get("wa_key"), f"Pivot Bot ({time.strftime('%H:%M')}): {text}")
+        ok, msg = send(s.get("al_server"), s.get("al_topic"), f"{text}\n({time.strftime('%H:%M')})", kind)
         if log:
             log(ok, msg)
     threading.Thread(target=go, daemon=True).start()

@@ -60,9 +60,9 @@ DEFAULT_SETTINGS = {
     "update_url": "", "auto_check": True, "sound_alerts": True, "items_url": "https://pivot-erp.com/items",
     "boms_url": "https://pivot-erp.com/production/boms",
     "browser_window": "inside",          # "inside": shown in the app's Pivot tab; "outside": its own window
-    # phone alerts (WhatsApp via CallMeBot)
-    "wa_on": False, "wa_phone": "", "wa_key": "", "wa_needs": True, "wa_materials": True, "wa_error": False,
-    "wa_done": False, "wa_materials_every": 15,
+    # phone alerts (ntfy push app)
+    "al_on": False, "al_server": "https://ntfy.sh", "al_topic": "", "al_needs": True, "al_materials": True,
+    "al_error": False, "al_done": False, "al_every": 15,
 }
 
 
@@ -241,29 +241,28 @@ class Core:
                 q.put(ev)
 
     def phone_alerts(self, ev):
-        """WhatsApp alerts for the events switched on in Settings."""
+        """Phone alerts (ntfy) for the events switched on in Settings."""
         from . import phone as P
         t = ev.get("type")
         if t not in ("ask", "alert", "job"):
             return
         s = load_settings()
-        if not s.get("wa_on"):
+        if not s.get("al_on"):
             return
-        log = lambda ok, msg: None if ok else self.publish({"type": "log", "line": f"WARNING: WhatsApp alert not sent: {msg}"})
+        log = lambda ok, msg: None if ok else self.publish({"type": "log", "line": f"WARNING: phone alert not sent: {msg}"})
         if t == "ask":
             text = re.sub(r"\s+", " ", str(ev.get("text") or "")).strip()
-            P.notify(s, "needs", "needs you: " + text[:400], throttle_key="ask:" + text[:120], every_min=2, log=log)
+            P.notify(s, "needs", text[:600], throttle_key="ask:" + text[:120], every_min=2, log=log)
         elif t == "alert" and ev.get("kind") == "materials":
             text = str(ev.get("text") or "waiting for materials approval")
-            P.notify(s, "materials", "waiting for materials: " + text, throttle_key="mat:" + text,
-                     every_min=float(s.get("wa_materials_every") or 15), log=log)
+            P.notify(s, "materials", text, throttle_key="mat:" + text, every_min=float(s.get("al_every") or 15), log=log)
         elif t == "job" and ev.get("state") in ("finished", "error"):
             P.forget("mat:")
             stp = str(ev.get("stopped") or ev.get("text") or "")
             if ev.get("state") == "finished" and re.match(r"finished", stp, re.I) or (ev.get("state") == "finished" and not stp):
-                P.notify(s, "done", "finished. " + stp[:300] + (f" ({ev['docno']})" if str(ev.get("docno", "")).startswith("WO-") else ""), log=log)
+                P.notify(s, "done", stp[:300] + (f" ({ev['docno']})" if str(ev.get("docno", "")).startswith("WO-") else ""), log=log)
             elif not re.match(r"stopped by you", stp, re.I):
-                P.notify(s, "error", "STOPPED: " + stp[:400], log=log)
+                P.notify(s, "error", stp[:600], log=log)
 
     def close_pending(self):
         ask = self.state.get("pending_ask")
@@ -480,9 +479,15 @@ def remember(**values):
 def api_phone_test(q, body):
     from . import phone as P
     s = load_settings()
-    ok, msg = P.send(body.get("wa_phone") or s.get("wa_phone"), body.get("wa_key") or s.get("wa_key"),
-                     "Pivot Bot: test message. Phone alerts work.")
+    ok, msg = P.send(body.get("al_server") or s.get("al_server"), body.get("al_topic") or s.get("al_topic"),
+                     "Test alert: phone alerts work.")
     return {"ok": ok, "message": msg}
+
+
+@route("GET", "/api/phone/topic")
+def api_phone_topic(q, body):
+    from . import phone as P
+    return {"topic": P.new_topic()}
 
 
 @route("GET", "/api/recent")
