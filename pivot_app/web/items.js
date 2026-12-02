@@ -11,6 +11,7 @@ function gate() {
   const b = $('#items-start'); if (!b) return;
   const ok = App.state.browser && App.state.job !== 'running' && nice(flavour) && T[cur];
   b.disabled = !ok; b.title = !App.state.browser ? 'Open the Pivot browser first' : App.state.job === 'running' ? 'A job is running' : !nice(flavour) ? 'Type the flavour' : '';
+  App.why(b, b.title);
 }
 
 async function start() {
@@ -81,7 +82,7 @@ function drawEditor() {
       edit.i >= 0 ? h('button', { class: 'btn danger', onclick: del }, 'Delete') : ''));
 }
 
-function draw() { if (!root) return; root.replaceChildren(drawCreate(), drawEditor()); gate(); }
+function draw() { if (!root) return; root.replaceChildren(drawCreate(), drawEditor()); gate(); App.tidyHints(root); }
 
 App.addTab({ id: 'items', title: 'Items', icon: 'items', after: 'calendar', onShow: load, render(view) { root = view; load(); } });
 App.on('state', gate); App.on('job', gate); App.on('browser', gate);

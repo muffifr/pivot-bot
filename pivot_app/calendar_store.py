@@ -105,12 +105,20 @@ class Store:
                 if r.get("step"):                   # the list's Stage column gives the step directly
                     new["step"] = r["step"]
                     new.pop("step_error", None)
+                self._mark_since(old, new)
                 self.data["items"][doc] = new
                 n += 1
             if sync:
                 self.data["last_sync"] = time.strftime("%Y-%m-%d %H:%M")
             self.save()
         return n
+
+    @staticmethod
+    def _mark_since(old, new):
+        """Remember since when a work order is on its current step (for the 'stuck' warning)."""
+        step_key = lambda it: (re.sub(r"\s*\(\d+/\d+\)\s*$", "", it.get("step") or ""), it.get("status") or "")
+        if "since" not in old or step_key(old) != step_key(new):
+            new["since"] = time.strftime("%Y-%m-%d %H:%M")
 
     def prune_missing(self, seen_docs, min_date=None, max_date=None):
         """After a COMPLETE sync: forget work orders Pivot's list no longer shows (voided - Pivot hides those - or
@@ -139,10 +147,12 @@ class Store:
             if details.get("error"):
                 it["step_error"] = details["error"]
             else:
+                before = dict(it)
                 for k in ("ops", "step"):
                     if k in details:
                         it[k] = details[k]
                 it.pop("step_error", None)
+                self._mark_since(before, it)
             it["details_at"] = time.strftime("%Y-%m-%d %H:%M")
             self.save()
 
@@ -151,8 +161,20 @@ class Store:
             self.data = {"items": {}, "last_sync": None}
             self.save()
 
-    def snapshot(self):
+    def snapshot(self, stuck_days: float = 0):
+        """All work orders. stuck = not complete, not void, and on the same step for more than stuck_days days."""
+        now = time.time()
         with self.lock:
-            items = [dict(v, complete=is_complete(v.get("status")), void=is_void(v.get("status")))
-                     for v in self.data["items"].values()]
-            return {"items": items, "last_sync": self.data.get("last_sync")}
+            items = []
+            for v in self.data["items"].values():
+                it = dict(v, complete=is_complete(v.get("status")), void=is_void(v.get("status")))
+                days = 0.0
+                try:
+                    days = (now - time.mktime(time.strptime(v.get("since", ""), "%Y-%m-%d %H:%M"))) / 86400
+                except (ValueError, TypeError):
+                    pass
+                it["days_on_step"] = round(days, 1)
+                it["stuck"] = bool(stuck_days and not it["complete"] and not it["void"] and days > stuck_days
+                                   and not re.search(r"draft", v.get("status") or "", re.I))
+                items.append(it)
+            return {"items": items, "last_sync": self.data.get("last_sync"), "stuck_days": stuck_days}

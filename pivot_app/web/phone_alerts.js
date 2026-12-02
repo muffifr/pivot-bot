@@ -1,7 +1,7 @@
 /* Settings: phone alerts through the ntfy push app. */
 (() => {
 const { h } = App;
-const card = h('div', { class: 'card', style: 'max-width:640px;margin-top:16px' });
+const card = h('div', { class: 'card', 'data-sec': 'alerts', style: 'max-width:640px' });
 const MINE = k => k.startsWith('al_');
 async function draw() {
   const s = await App.api('/api/settings');
@@ -35,7 +35,8 @@ async function draw() {
       sw('al_needs', 'The bot needs me (a question or a manual step is waiting)'),
       sw('al_materials', 'It is waiting for materials to be approved'),
       sw('al_error', 'A run stopped with an error'),
-      sw('al_done', 'A run finished OK')),
+      sw('al_done', 'A run finished OK'),
+      sw('al_stuck', 'A work order is stuck on the same step (see Calendar settings; once a day each)')),
     h('div', { class: 'two' },
       h('label', { class: 'field' }, h('span', {}, 'Materials: remind me again every (minutes)'), txt('al_every', '15', { type: 'number', min: 1 })),
       h('label', { class: 'field' }, h('span', {}, 'ntfy server (leave as is)'), txt('al_server', 'https://ntfy.sh'))),
@@ -45,5 +46,5 @@ async function draw() {
       h('button', { class: 'btn', onclick: async () => { await save(); test(); } }, 'Save and send a test alert')));
 }
 const t = App.tabs.settings;
-if (t) { t.view.append(card); const old = t.onShow; t.onShow = () => { old && old(); draw(); }; }
+if (t) { t.view.append(card); const old = t.onShow; t.onShow = () => { old && old(); draw().then(() => App.settingsSections && App.settingsSections()); }; }
 })();

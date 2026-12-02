@@ -30,8 +30,10 @@ function draw() {
   for (let i = 0; i < 42; i++) {
     const d = new Date(cursor.getFullYear(), cursor.getMonth(), 1 - start + i), k = iso(d), list = map[k], out = d.getMonth() !== cursor.getMonth();
     const cls = list ? (list.every(x => x.complete) ? 'cal-green' : 'cal-amber') : '';
+    const stuck = list ? list.filter(x => x.stuck).length : 0;
     cells.push(h('button', { class: `cal-cell ${cls}${out ? ' out' : ''}${k === iso(today) ? ' today' : ''}${k === selected ? ' sel' : ''}${hitDays[k] ? ' cal-hit' : ''}`, 'data-date': k, onclick: () => { selected = k; draw(); } },
-      h('span', { class: 'n' }, String(d.getDate())), list ? h('span', { class: 'cnt' }, hitDays[k] ? `${hitDays[k]} of ${list.length} found` : `${list.length} WO`) : ''));
+      h('span', { class: 'n' }, String(d.getDate())), stuck ? h('span', { class: 'stuck-dot', title: `${stuck} stuck` }) : '',
+      list ? h('span', { class: 'cnt' }, hitDays[k] ? `${hitDays[k]} of ${list.length} found` : `${list.length} WO`) : ''));
   }
   const inMonth = Object.entries(map).filter(([k]) => k.startsWith(`${cursor.getFullYear()}-${pad(cursor.getMonth() + 1)}`));
   const nWo = inMonth.reduce((a, [, l]) => a + l.length, 0), nGreen = inMonth.filter(([, l]) => l.every(x => x.complete)).length;
@@ -58,9 +60,11 @@ function draw() {
     right.append(h('div', { class: 'toolbar' }, h('button', { class: 'btn small', id: 'cal-steps', onclick: () => details(list.map(x => x.doc)) }, 'Load steps for this day')));
     list.sort((a, b) => a.doc.localeCompare(b.doc)).forEach(it => right.append(h('div', { class: 'wo' },
       h('div', { class: 'wo-top' }, h('b', {}, it.doc), h('span', { style: 'display:flex;gap:6px;align-items:center' },
+        h('button', { class: 'btn small', title: 'Start a new work order like this one (same item, BOM and quantity)', onclick: () => App.fillNew(it, `Like ${it.doc}: add the date and the numbers from the new sheet`) }, 'Repeat'),
         h('button', { class: 'btn small', title: 'Show this work order in the Pivot browser', onclick: () => openWo(it.doc) }, 'Open in Pivot'),
         h('span', { class: 'chip ' + statusClass(it) }, it.status || '?'))),
       h('div', { class: 'wo-item' }, it.item || '(item not read)'),
+      it.stuck ? h('div', { class: 'stuck-line' }, `Stuck: ${Math.floor(it.days_on_step)} days on this step`) : '',
       h('div', { class: 'wo-step' }, it.step_error ? h('span', { class: 'err' }, 'Could not load steps: ' + it.step_error)
         : it.step ? ['Step: ', h('b', {}, it.step)] : h('span', { class: 'hint' }, 'Step not loaded yet (use "Load steps for this day")')),
       it.ops && it.ops.length ? h('div', { class: 'ops mini' }, it.ops.map(o => h('span', { class: 'chip ' + (o.status === 'completed' ? 'done' : o.status === 'skipped' ? 'skip' : /setup|progress|running/.test(o.status) ? 'active' : ''), title: o.status }, o.name))) : '',

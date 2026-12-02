@@ -139,9 +139,13 @@ function updateHeader() {
   $('#dot-browser').className = 'dot ' + (s.browser ? 'on' : s.worker ? 'busy' : '');
   $('#pill-job').textContent = waiting ? 'Waiting for you' : (s.job === 'running' ? 'Running' : 'Idle');
   $('#dot-job').className = 'dot ' + (waiting ? 'bad' : s.job === 'running' ? 'busy' : '');
-  $('#btn-stop').disabled = s.job !== 'running';
-  $('#btn-force').disabled = !s.worker;
-  $('#btn-open').textContent = s.browser ? 'Pivot browser is open' : 'Open Pivot browser';
+  $('#stop-wrap').classList.toggle('hidden', s.job !== 'running');
+  if (s.job !== 'running') $('#stop-menu').classList.add('hidden');
+  const opening = !s.browser && App.opening && s.worker !== false;
+  $('#btn-open').className = 'pchip' + (s.browser ? ' on' : opening ? ' busy' : '');
+  $('#btn-open-text').textContent = s.browser ? 'Pivot open' : opening ? 'Opening Pivot...' : 'Pivot closed: open it';
+  $('#btn-open').title = s.browser ? 'The Pivot browser is open' + (App.tabs.pivot ? ' (click to show it)' : '') : 'Open the Pivot browser';
+  drawRunbar();
   App.emit('state', s);
 }
 // ---- loud sound on every materials check (toggle in the top bar; saved in settings)
@@ -172,7 +176,7 @@ const Sound = {
       o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.3);
     }
   },
-  draw() { const b = $('#btn-sound'); if (b) { b.textContent = this.on ? '🔔 Sound on' : '🔕 Sound off'; b.classList.toggle('primary', this.on); } },
+  draw() { const b = $('#btn-sound'); if (b) { b.textContent = this.on ? '🔔' : '🔕'; b.classList.toggle('off', !this.on); b.title = this.on ? 'Sound on for materials checks (click to turn off)' : 'Sound off (click to turn on)'; } },
 };
 App.sound = Sound;
 document.addEventListener('pointerdown', () => Sound.unlock(), { once: true });   // browsers allow sound only after a click
@@ -191,11 +195,11 @@ const activeTab = () => Object.keys(App.tabs).find(k => App.tabs[k].view.classLi
 const sideOrder = () => [...document.querySelectorAll('#tabs .side-list > button')].map(b => Object.keys(App.tabs).find(k => App.tabs[k].btn === b)).filter(Boolean);
 function showKeys() {
   const order = sideOrder().slice(0, 9).map((id, i) => `Alt+${i + 1}   ${App.tabs[id].title}`).join('\n');
-  App.confirm('Keyboard shortcuts', `Ctrl+Enter   Start (on New work order, Items, BOMs; Sync on Calendar)\nEsc          Stop the run (asks first)\nCtrl+/       this list\n\n${order}\n\nIn the Pivot tab your keys go to Pivot: click outside the picture first.`, 'OK');
+  App.confirm('Keyboard shortcuts', `Ctrl+Enter   Start (on New work order, Items, BOMs; Sync on Calendar)\nEsc          Stop the run (asks first)\n\nIn a question from the bot: 1-9 picks a numbered answer, Enter the first answer, Esc = later\nCtrl+/       this list\n\n${order}\n\nIn the Pivot tab your keys go to Pivot: click outside the picture first.`, 'OK');
 }
 document.addEventListener('keydown', e => {
   if (e.target.closest && e.target.closest('.pv-stage')) return;                 // typing into Pivot
-  if (document.querySelector('.modal-bg')) return;                                // a question / dialog is open
+  if (document.querySelector('.modal-bg:not(.hidden)')) return;                   // a question / dialog is open
   const ctrl = e.ctrlKey || e.metaKey;
   if (ctrl && e.key === 'Enter') {
     const sel = START_BTN[activeTab()], b = sel && $(sel);
@@ -216,12 +220,17 @@ App.on('clipboard', ev => {
   if (ev.ok) App.toast(`Debug files copied (${ev.files.length}): paste them into the chat with Ctrl+V`, 7000);
   else App.toast('Could not copy the debug files: ' + ev.error + (ev.folder ? ' (they are in ' + ev.folder + ')' : ''), 8000);
 });
-$('#btn-open').onclick = async () => { App.opening = true; updateHeader(); const r = await App.api('/api/open_browser', {}); if (r.ok === false) App.opening = false; else if (r.window !== 'outside' && App.tabs.pivot) App.show('pivot'); if (r.ok === false) App.toast(r.error); else App.toast('Opening the Pivot browser...'); };
+$('#btn-open').onclick = async () => {
+  if (App.state.browser) { if (App.tabs.pivot) App.show('pivot'); return; }
+  App.opening = true; updateHeader(); const r = await App.api('/api/open_browser', {}); if (r.ok === false) App.opening = false; else if (r.window !== 'outside' && App.tabs.pivot) App.show('pivot'); if (r.ok === false) App.toast(r.error); else App.toast('Opening the Pivot browser...'); };
 $('#btn-stop').onclick = () => App.api('/api/stop', {});
-$('#btn-force').onclick = async () => {
+$('#btn-more').onclick = e => { e.stopPropagation(); $('#stop-menu').classList.toggle('hidden'); };
+document.addEventListener('click', () => { const m = $('#stop-menu'); if (m) m.classList.add('hidden'); });
+App.forceStop = async () => {
   if (!(await App.confirm('Force stop?', 'This kills the bot and closes its browser immediately.\nA work order may be left half-entered (you can open it and use Resume).', 'Force stop', true))) return;
   await App.api('/api/force_stop', {});
 };
+$('#btn-force').onclick = () => App.forceStop();
 async function quitApp() {
   if (!(await App.confirm('Quit Pivot Bot?', 'This stops the bot and closes its browser.' + (App.state.job === 'running' ? '\n\nA run is in progress and will be stopped.' : ''), 'Quit', true))) return;
   try { await App.api('/api/shutdown', {}); } catch (e) {}
@@ -259,20 +268,93 @@ function connect() {
 }
 
 /* ---------- questions from the bot ---------- */
-function closeAsk(id) { $$('.modal-bg').forEach(m => { if (id == null || m.dataset.id == id) m.remove(); }); }
+/* ---------- small helpers for forms ---------- */
+App.why = (btn, text) => {                    // a visible reason under a greyed-out Start button
+  if (!btn) return;
+  let w = btn.parentElement && btn.parentElement.nextElementSibling;
+  if (!w || !w.classList.contains('why')) { w = h('div', { class: 'why' }); btn.parentElement.after(w); }
+  w.textContent = btn.disabled && text ? text : '';
+};
+App.tidyHints = root => {                     // long help text: first sentence + "more"
+  root.querySelectorAll('.hint:not([data-tidy])').forEach(el => {
+    el.dataset.tidy = '1';
+    const full = el.textContent.trim();
+    if (full.length < 95 || el.children.length) return;
+    const m = full.match(/^(.{20,110}?[.:])\s/);
+    if (!m) return;
+    const short = h('span', {}, m[1] + ' '), rest = h('span', { class: 'hidden' }, full.slice(m[1].length));
+    const more = h('a', { href: '#', class: 'more' }, 'more');
+    more.onclick = e => { e.preventDefault(); const open = rest.classList.toggle('hidden'); more.textContent = open ? 'more' : 'less'; };
+    el.replaceChildren(short, rest, ' ', more);
+  });
+};
+
+/* ---------- run bar: what is going on, on every tab ---------- */
+const JOB_NAMES = { new: 'New work order', resume: 'Resuming a work order', items: 'Creating items', bom: 'Making a BOM' };
+App.job = { mode: '', last: '', sync: '' };
+App.on('job', ev => { if (ev.state === 'running') App.job = { mode: ev.mode || 'new', last: '', sync: App.job.sync }; drawRunbar(); });
+App.on('log', ev => { const l = (ev.line || '').replace(/^\[[\d:]+\]\s*/, '').trim(); if (l && App.state.job === 'running') { App.job.last = l; drawRunbar(); } });
+App.on('sync', ev => { App.job.sync = ev.state === 'running' ? (ev.text || 'Syncing the calendar...') : ''; drawRunbar(); });
+function drawRunbar() {
+  const bar = $('#runbar'); if (!bar) return;
+  const s = App.state, ask = s.pending_ask, run = s.job === 'running', sync = App.job.sync;
+  if (!ask && !run && !sync) { bar.className = 'runbar hidden'; return; }
+  const watch = h('button', { class: 'btn small', onclick: () => App.show('run') }, 'Watch');
+  if (ask) {
+    const q = String(ask.text || '').split('\n')[0].slice(0, 140);
+    bar.className = 'runbar ask';
+    bar.replaceChildren(h('b', {}, 'The bot needs you'), h('span', { class: 'grow' }, q),
+      h('button', { class: 'btn small primary', onclick: () => openAsk() }, 'Answer'), watch);
+  } else if (run) {
+    bar.className = 'runbar run';
+    bar.replaceChildren(h('span', { class: 'spin' }), h('b', {}, JOB_NAMES[App.job.mode] || 'Running'), h('span', { class: 'grow' }, App.job.last.slice(0, 150)),
+      watch, h('button', { class: 'btn small warn', onclick: () => App.api('/api/stop', {}) }, 'Stop'));
+  } else {
+    bar.className = 'runbar run';
+    bar.replaceChildren(h('span', { class: 'spin' }), h('b', {}, 'Calendar'), h('span', { class: 'grow' }, sync.slice(0, 150)));
+  }
+}
+App.drawRunbar = drawRunbar;
+
+/* ---------- questions from the bot: number keys, Enter, Later ---------- */
+function closeAsk(id) { $$('.modal-bg.ask').forEach(m => { if (id == null || m.dataset.id == id) m.remove(); }); }
+function openAsk() {
+  const m = $('.modal-bg.ask');
+  if (m) { m.classList.remove('hidden'); const i = m.querySelector('input'); (i || m.querySelector('.modal')).focus(); }
+  else if (App.state.pending_ask) showAsk(App.state.pending_ask);
+}
 function showAsk(ev) {
   closeAsk(ev.id);
   const answer = async v => { closeAsk(ev.id); App.state.pending_ask = null; updateHeader(); await App.api('/api/answer', { id: ev.id, value: v }); };
   const titles = { confirm: 'Please confirm', manual: 'Your action is needed', choice: 'Choose one', text: 'Your input is needed' };
   const long = ev.kind === 'choice';
-  const btns = (ev.choices || []).map(([v, l], i) => h('button', { class: 'btn' + (i === 0 && ev.kind !== 'choice' ? ' primary' : (v === 'q' || v === 'no' ? '' : '')), onclick: () => answer(v) },
+  const choices = ev.choices || [];
+  const hasNums = choices.some(([v]) => /^\d$/.test(v)), enterOk = choices.length && !hasNums;   // Enter = first answer, unless it is a numbered list
+  const btns = choices.map(([v, l], i) => h('button', { class: 'btn' + (i === 0 && enterOk ? ' primary' : ''), onclick: () => answer(v) },
     ev.kind === 'choice' && v !== 'q' ? `${v})  ${l}` : l));
-  const kids = [h('h3', {}, titles[ev.kind] || 'Question'), h('pre', {}, ev.text)];
+  const who = JOB_NAMES[App.job.mode] ? h('div', { class: 'ask-who' }, JOB_NAMES[App.job.mode]) : '';
+  const kids = [who, h('h3', {}, titles[ev.kind] || 'Question'), h('pre', {}, ev.text)];
   let box;
-  if (ev.allow_text) { box = h('input', { type: 'text', placeholder: ev.placeholder || 'Type it here, e.g. MC-06', value: ev.default || '' }); box.onkeydown = e => { if (e.key === 'Enter' && box.value.trim()) answer(box.value.trim()); }; kids.push(h('div', { class: 'field' }, box, h('button', { class: 'btn primary', onclick: () => box.value.trim() && answer(box.value.trim()) }, 'Use this')) ); }
+  if (ev.allow_text) {
+    box = h('input', { type: 'text', placeholder: ev.placeholder || 'Type it here', value: ev.default || '' });
+    box.onkeydown = e => { if (e.key === 'Enter' && box.value.trim()) { e.stopPropagation(); answer(box.value.trim()); } };
+    kids.push(h('div', { class: 'field' }, box, h('button', { class: 'btn primary', onclick: () => box.value.trim() && answer(box.value.trim()) }, 'Use this')));
+  }
   kids.push(h('div', { class: 'choices' + (long ? '' : ' inline') }, btns));
-  document.body.append(h('div', { class: 'modal-bg', 'data-id': ev.id }, h('div', { class: 'modal' }, kids)));
-  if (box) box.focus();
+  const bg = h('div', { class: 'modal-bg ask', 'data-id': ev.id });
+  const later = h('button', { class: 'btn small', title: 'Hide this for now; answer it from the bar at the top (Esc)', onclick: () => bg.classList.add('hidden') }, 'Later');
+  kids.push(h('div', { class: 'ask-foot' }, h('span', { class: 'hint' }, (hasNums ? 'Press 1-9 to choose. ' : '') + (enterOk ? 'Enter = ' + choices[0][1] + '. ' : '') + 'Esc = later.'), later));
+  const modal = h('div', { class: 'modal', tabindex: '-1' }, kids);
+  bg.append(modal);
+  bg.addEventListener('keydown', e => {
+    // in the text box: a number picks that choice only while the box is still empty (else it is typed)
+    if (e.target === box && !(box.value === '' && /^[1-9]$/.test(e.key) && choices.some(([v]) => v === e.key))) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); bg.classList.add('hidden'); }
+    else if (/^[1-9]$/.test(e.key) && choices.some(([v]) => v === e.key)) { e.preventDefault(); e.stopPropagation(); answer(e.key); }
+    else if (e.key === 'Enter' && enterOk) { e.preventDefault(); e.stopPropagation(); answer(choices[0][0]); }
+  });
+  document.body.append(bg);
+  (box || modal).focus();
 }
 
 /* ---------- tab: New work order ---------- */
@@ -281,6 +363,13 @@ const defaultUI = () => ({ item: '', bom: '', date: '', qty: '', weights: [{ nam
 let UI = Object.assign(defaultUI(), JSON.parse(localStorage.getItem('pivot_ui') || '{}'));
 let planTimer = null;
 
+App.fillNew = (src, note) => {
+  const code = String(src.item || '').split(/\s+[—–]\s+/)[0].trim();
+  UI = Object.assign(defaultUI(), { item: code, bom: src.bom || '', qty: src.qty || '' });
+  try { localStorage.setItem('pivot_ui', JSON.stringify(UI)); } catch (e) {}
+  const v = $('#view-new'); if (v) { v.innerHTML = ''; renderNew(v); checkPlan(); }
+  App.show('new'); App.toast(note || 'Filled in: add the date and the numbers from the new sheet', 6000);
+};
 function toRaw(ui) {
   const named = ui.weights.some(r => r.name.trim());
   const hw = named
@@ -383,6 +472,7 @@ function renderNew(view) {
         h('button', { class: 'btn', onclick: () => fileIn.click() }, 'Import text file...'),
         h('button', { class: 'btn', onclick: async () => { const r = await App.api('/api/export_text', { data: toRaw(UI) }); if (!r.ok) return App.toast(r.error, 5000); const a = h('a', { href: URL.createObjectURL(new Blob([r.text])), download: 'work_order.txt' }); a.click(); } }, 'Export as text file'),
         h('button', { class: 'btn', onclick: () => { UI = defaultUI(); localStorage.setItem('pivot_ui', JSON.stringify(UI)); view.innerHTML = ''; renderNew(view); checkPlan(); } }, 'Clear form')), fileIn));
+  setTimeout(() => App.tidyHints(view), 0);
   const startBtn = h('button', { class: 'btn primary', id: 'btn-start', onclick: () => go('new') }, 'Start new work order');
   const resumeBtn = h('button', { class: 'btn', id: 'btn-resume', onclick: () => go('resume') }, 'Resume open work order');
   const right = h('div', { class: 'preview' }, h('div', { class: 'card' }, h('h3', {}, 'Plan', h('small', {}, 'what the bot will do')), h('div', { id: 'plan-box' }, 'Fill in the form...'),
@@ -393,7 +483,9 @@ function renderNew(view) {
 }
 function gate() {
   const ok = App.plan && App.plan.ok && App.state.browser && App.state.job !== 'running';
-  const a = $('#btn-start'), b = $('#btn-resume'); if (a) { a.disabled = !ok; b.disabled = !ok; a.title = ok ? '' : 'Needs a valid plan and the Pivot browser open'; }
+  const why = App.state.job === 'running' ? 'A run is going on: wait for it to finish.' : !(App.plan && App.plan.ok) ? 'Fill in the form: the Plan says what is missing (red box).'
+    : !App.state.browser ? 'Open the Pivot browser first (top right: "Pivot closed").' : '';
+  const a = $('#btn-start'), b = $('#btn-resume'); if (a) { a.disabled = !ok; b.disabled = !ok; a.title = why; App.why(a, why); }
 }
 async function checkPlan() {
   const box = $('#plan-box'); if (!box) return;
@@ -423,7 +515,8 @@ App.addTab({ id: 'new', title: 'New work order', render: renderNew, onShow: chec
 
 /* ---------- tab: Live run ---------- */
 function renderRun(view) {
-  const banner = h('div', { id: 'run-banner', class: 'banner idle' }, svg('idle'), h('span', {}, 'No run yet. Set up a work order on the first tab and press Start.'));
+  const IDLE = 'Nothing running. Start something from Home, New work order, Items or BOMs: it shows here live.';
+  const banner = h('div', { id: 'run-banner', class: 'banner idle' }, svg('idle'), h('span', {}, IDLE));
   const bar = h('i'), progress = h('div', { class: 'progress' }, bar), ops = h('div', { class: 'ops', id: 'run-ops' }), log = h('div', { id: 'log' });
   const setBanner = (cls, text, icon) => { banner.className = 'banner ' + cls; banner.replaceChildren(svg(icon), h('span', {}, text)); };
   const reportText = () => { const L = App.logLines, a = L.lastIndexOf('=== PIVOT RUN REPORT ==='), b = L.lastIndexOf('=== END REPORT ==='); return (a >= 0 && b > a ? L.slice(a, b + 1) : L.slice(-60)).join('\n'); };
@@ -433,7 +526,12 @@ function renderRun(view) {
       h('button', { class: 'btn', onclick: () => App.api('/api/open_folder', { id: App.state.last_result && App.state.last_result.run_dir ? App.state.last_result.run_dir.split(/[\\/]/).pop() : '' }) }, 'Open run folder'),
       h('button', { class: 'btn', onclick: () => App.api('/api/probe', {}) }, 'Snapshot screen'),
       h('button', { class: 'btn', title: 'Copies the newest debug files of the last run, ready to paste (Ctrl+V) into a chat', onclick: () => App.api('/api/copy_debug', {}) }, 'Copy debug files'),
-      h('button', { class: 'btn', onclick: () => { App.logLines = []; log.innerHTML = ''; } }, 'Clear log')), log);
+      h('button', { class: 'btn', onclick: () => { App.logLines = []; log.innerHTML = ''; } }, 'Clear log'),
+      h('span', { class: 'grow' }),
+      h('button', { class: 'btn', id: 'log-toggle', onclick: () => { const hide = !log.classList.contains('hidden'); log.classList.toggle('hidden', hide);
+        $('#log-toggle').textContent = hide ? 'Show the log' : 'Hide the log'; try { localStorage.setItem('pivot_log_hidden', hide ? '1' : '0'); } catch (e) {} } }, 'Hide the log')), log);
+  try { if (localStorage.getItem('pivot_log_hidden') === '1') { log.classList.add('hidden'); setTimeout(() => { const t = $('#log-toggle'); if (t) t.textContent = 'Show the log'; }, 0); } } catch (e) {}
+  ops.classList.add('hidden'); progress.classList.add('hidden');
   const chips = {}, st = {};
   const total = () => (App.lastPlan ? App.lastPlan.ops.filter(o => o.action === 'run').length : 7) || 1;
   const bump = () => { const done = Object.values(st).filter(v => v === 'done').length; bar.style.width = Math.min(100, Math.round(done / total() * 100)) + '%'; };
@@ -441,7 +539,7 @@ function renderRun(view) {
   drawOps();
   const setChip = (i, cls) => { st[i] = cls; if (chips[i]) chips[i].className = 'chip ' + cls; bump(); };
   App.on('config_loaded', () => { drawOps(); });
-  App.on('reset', () => { App.logLines = []; log.innerHTML = ''; drawOps(); setBanner('idle', 'No run yet. Set up a work order on the first tab and press Start.', 'idle'); });
+  App.on('reset', () => { App.logLines = []; log.innerHTML = ''; drawOps(); setBanner('idle', IDLE, 'idle'); });
   App.on('log', ev => {
     const line = ev.line ?? ''; App.logLines.push(line);
     const cls = /^\[[\d:]+\] OK /.test(line) ? 'ok' : /WARNING|!!!/.test(line) ? 'warn' : /unexpected error|STOP:|DATA PROBLEM|FORCE STOP|Stopped because: (?!finished)/.test(line) ? 'err' : /^\s*$/.test(line) ? 'mut' : '';
@@ -453,7 +551,9 @@ function renderRun(view) {
     else if ((m = line.match(/(?:OK\s+|\] )OP-(\d+)(?::(?:setup|start_run|output_entered)|: trying machine)/))) setChip(+m[1], 'active');
   });
   App.on('job', ev => {
-    if (ev.mode === 'items' || ev.mode === 'bom') {  // Items / BOMs tab job: no work order steps to show
+    const wo = !(ev.mode === 'items' || ev.mode === 'bom');
+    if (ev.state === 'running') { ops.classList.toggle('hidden', !wo); progress.classList.toggle('hidden', !wo); }
+    if (!wo) {                                       // Items / BOMs tab job: no work order steps to show
       const what = ev.mode === 'bom' ? 'BOM' : 'Items';
       if (ev.state === 'running') { ops.innerHTML = ''; bar.style.width = '0%'; setBanner('stop', ev.mode === 'bom' ? 'Making the BOM...' : 'Creating items...', 'run'); }
       else if (ev.state === 'finished') { const stp = ev.stopped || '', fin = /^finished/.test(stp); setBanner(fin ? 'ok' : /stopped by you/i.test(stp) ? 'stop' : 'bad', (fin ? what + ': ' : what + ' stopped: ') + stp + (ev.warnings && ev.warnings.length ? '. Notes: ' + ev.warnings.join(' | ') : ''), fin ? 'ok' : 'bad'); }
@@ -512,24 +612,45 @@ App.addTab({ id: 'history', title: 'History', render(view) {
 
 /* ---------- tab: Settings ---------- */
 App.addTab({ id: 'settings', title: 'Settings', render(view) {
-  const card = h('div', { class: 'card', style: 'max-width:640px' }); view.append(card);
+  // sections: a row of buttons on top shows one section at a time (other scripts add cards with data-sec)
+  const SECS = [['general', 'General'], ['pivot', 'Pivot addresses'], ['calendar', 'Calendar'], ['alerts', 'Phone alerts'], ['share', 'Share'], ['advanced', 'Advanced']];
+  let sec = (() => { try { return localStorage.getItem('pivot_settings_sec') || 'general'; } catch (e) { return 'general'; } })();
+  const nav = h('div', { class: 'secnav' });
+  const showSec = () => {
+    nav.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.sec === sec));
+    view.querySelectorAll('.card[data-sec]').forEach(c => c.classList.toggle('hidden', c.dataset.sec !== sec));
+    try { localStorage.setItem('pivot_settings_sec', sec); } catch (e) {}
+  };
+  nav.append(...SECS.map(([id, label]) => h('button', { 'data-sec': id, onclick: () => { sec = id; showSec(); } }, label)));
+  App.settingsSections = showSec;
+  const cards = {};
+  for (const [id] of SECS.filter(([id]) => !['alerts', 'share'].includes(id))) cards[id] = h('div', { class: 'card', 'data-sec': id, style: 'max-width:640px' });
+  view.append(nav, ...Object.values(cards));
   const draw = async () => {
-    const s = await App.api('/api/settings'); card.innerHTML = '';
-    const f = (label, key, attrs = {}, hint) => { const i = h('input', Object.assign({ type: 'text', value: s[key] }, attrs)); i.oninput = () => s[key] = attrs.type === 'number' ? Number(i.value) : i.value; return h('label', { class: 'field' }, h('span', {}, label), i, hint ? h('div', { class: 'hint' }, hint) : ''); };
+    const s = await App.api('/api/settings');
+    const f = (label, key, attrs = {}, hint) => { const i = h('input', Object.assign({ type: 'text', value: s[key] ?? '' }, attrs)); i.oninput = () => s[key] = attrs.type === 'number' ? Number(i.value) : i.value; return h('label', { class: 'field' }, h('span', {}, label), i, hint ? h('div', { class: 'hint' }, hint) : ''); };
+    const save = async () => { await App.api('/api/settings', Object.fromEntries(Object.entries(s).filter(([k]) => !k.startsWith('al_')))); App.toast('Settings saved'); };
+    const saveRow = (...extra) => h('div', { style: 'display:flex;gap:8px;margin-top:12px;flex-wrap:wrap' }, h('button', { class: 'btn primary', onclick: save }, 'Save'), ...extra);
     const ch = h('select', {}, [['', 'Built-in Chromium (default)'], ['chrome', 'Installed Google Chrome'], ['msedge', 'Installed Microsoft Edge']].map(([v, l]) => h('option', { value: v, selected: s.channel === v }, l))); ch.onchange = () => s.channel = ch.value;
     const dm = h('select', {}, [['ask', 'Ask me'], ['auto', 'Auto']].map(([v, l]) => h('option', { value: v, selected: s.default_mode === v }, l))); dm.onchange = () => s.default_mode = dm.value;
     const hl = h('input', { type: 'checkbox', checked: !!s.headless }); hl.onchange = () => s.headless = hl.checked;
-    card.append(h('h3', {}, 'Settings', h('small', {}, 'applied the next time the Pivot browser is opened')),
-      f('Pivot address', 'url'), f('Work Orders page address (used by the Calendar)', 'work_orders_url'), f('Items page address (used by the Items tab)', 'items_url'), f('Bills of material address (used by the BOMs tab)', 'boms_url'), f('Receipt and floor location', 'location'),
-      h('label', { class: 'field' }, h('span', {}, 'Browser'), ch), h('label', { class: 'field' }, h('span', {}, 'Mode when the app starts'), dm),
+    cards.general.replaceChildren(h('h3', {}, 'General'),
+      h('label', { class: 'field' }, h('span', {}, 'Mode when the app starts'), dm),
+      h('label', { class: 'field' }, h('span', {}, 'Browser'), ch),
       h('div', { class: 'two' }, f('Auto mode: wait for materials (minutes)', 'wait_minutes', { type: 'number' }), f('Auto mode: re-check every (seconds)', 'poll_seconds', { type: 'number' })),
+      f('Receipt and floor location', 'location'), saveRow());
+    cards.pivot.replaceChildren(h('h3', {}, 'Pivot addresses', h('small', {}, 'only change these if Pivot moves')),
+      f('Pivot address', 'url'), f('Work Orders page (Calendar)', 'work_orders_url'), f('Items page (Items tab)', 'items_url'), f('Bills of material (BOMs tab)', 'boms_url'), saveRow());
+    cards.calendar.replaceChildren(h('h3', {}, 'Calendar'),
+      f('Sync by itself every (minutes, 0 = off)', 'cal_auto_min', { type: 'number', min: 0 }, 'Only while the Pivot browser is open and the bot is not busy.'),
+      f('Warn when a work order is on the same step for more than (days, 0 = off)', 'stuck_days', { type: 'number', min: 0, step: '0.5' }, 'Shown in red on Home and in the Calendar. Phone alert: Phone alerts section.'),
+      f('Wait for Pivot pages to load (seconds)', 'sync_delay', { type: 'number' }, 'Waited after each Pivot page opens or changes. Raise it if Sync reads too early.'), saveRow());
+    cards.advanced.replaceChildren(h('h3', {}, 'Advanced'),
       f('Slow motion (ms, for watching it work)', 'slow', { type: 'number' }),
-      f('Calendar sync: wait for pages to load (seconds)', 'sync_delay', { type: 'number' }, 'Waited after each Pivot page opens or changes. Raise it if Sync reads too early.'),
       h('label', { class: 'checks' }, hl, 'Hide the Pivot browser window (testing only)'),
-      h('div', { style: 'display:flex;gap:8px;margin-top:12px' },
-        h('button', { class: 'btn primary', onclick: async () => { await App.api('/api/settings', Object.fromEntries(Object.entries(s).filter(([k]) => !k.startsWith('al_')))); App.toast('Settings saved'); } }, 'Save settings'),
-        h('button', { class: 'btn', onclick: quitApp }, 'Quit app')),
+      saveRow(h('button', { class: 'btn warn', onclick: () => App.forceStop() }, 'Force stop the bot'), h('button', { class: 'btn', onclick: quitApp }, 'Quit app')),
       h('p', { class: 'hint' }, 'Data folder: ' + (App.state.data_dir || '')));
+    showSec();
   };
   App.tabs.settings.onShow = draw;
 } });

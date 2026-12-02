@@ -1,7 +1,7 @@
 /* Settings: Share this app -> a ready-to-send zip, you choose what of your data goes in. */
 (() => {
 const { h } = App;
-const card = h('div', { class: 'card', style: 'max-width:640px;margin-top:16px' });
+const card = h('div', { class: 'card', 'data-sec': 'share', style: 'max-width:640px' });
 let picks = null;
 async function draw() {
   const parts = await App.api('/api/share');
@@ -30,5 +30,5 @@ async function draw() {
     h('div', { style: 'display:flex;gap:8px;margin-top:10px' }, btn), res);
 }
 const t = App.tabs.settings;
-if (t) { t.view.append(card); const old = t.onShow; t.onShow = () => { old && old(); draw(); }; }
+if (t) { t.view.append(card); const old = t.onShow; t.onShow = () => { old && old(); draw().then(() => App.settingsSections && App.settingsSections()); }; }
 })();

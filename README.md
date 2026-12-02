@@ -140,6 +140,21 @@ values are ticked; calendar, notes, run history, backups, your phone alert chann
 Never included: the files that point to this PC's Python, logs. The other person unzips it and double-clicks
 `Start Pivot Bot.vbs` (a `HOW TO START.txt` is inside).
 
+## Calendar extras (4.4)
+- **Sync by itself:** Settings → Calendar → every N minutes (default 30, 0 = off), only while the Pivot browser is open
+  and the bot is idle.
+- **Stuck work orders:** on the same step for more than N days (default 3, 0 = off) → red on Home and in the Calendar
+  (red dot on the day). Optional phone alert (Settings → Phone alerts), once a day per work order.
+- **Repeat:** on a calendar card, fills New work order with that one's item, BOM and quantity.
+
+## Screen basics (4.4)
+- Top bar: Ask me / Auto, 🔔 sound, the Pivot chip (grey = closed: click to open; green = open). **Stop** only shows
+  while something runs; **▾** next to it has Force stop.
+- The bar under it shows what is running on every tab; orange **The bot needs you** = a question is waiting
+  (**Answer** opens it). In a question: 1-9 picks a numbered answer, Enter the first one, Esc = later.
+- A greyed-out Start says why under it. Settings are split into sections (General, Pivot addresses, Calendar, Phone
+  alerts, Share, Advanced).
+
 ## Using it
 1. Click **Open Pivot browser** (top right), log into Pivot there (it remembers you).
 2. New: nothing to prepare, the bot opens Pivot's new work order page (/production/workorder/new) itself. Resume: open the released work order first.

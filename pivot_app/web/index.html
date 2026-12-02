@@ -32,12 +32,16 @@
         <label><input type="radio" name="mode" value="ask" checked><span>Ask me</span></label>
         <label><input type="radio" name="mode" value="auto"><span>Auto</span></label>
       </div>
-      <button id="btn-sound" class="btn" title="Loud sound on every materials check">🔔 Sound on</button>
-      <button id="btn-open" class="btn">Open Pivot browser</button>
-      <button id="btn-stop" class="btn warn" disabled>Stop</button>
-      <button id="btn-force" class="btn danger" disabled>FORCE STOP</button>
+      <button id="btn-sound" class="icon-btn top" title="Sound on every materials check">🔔</button>
+      <button id="btn-open" class="pchip" title="Open the Pivot browser"><span class="pdot"></span><span id="btn-open-text">Pivot closed</span></button>
+      <div id="stop-wrap" class="stopwrap hidden">
+        <button id="btn-stop" class="btn warn">Stop</button>
+        <button id="btn-more" class="btn warn" title="More">▾</button>
+        <div id="stop-menu" class="menu hidden"><button id="btn-force">Force stop: kill the bot and its browser now</button></div>
+      </div>
     </header>
     <div id="conn" class="conn hidden"></div>
+    <div id="runbar" class="runbar hidden"></div>
     <main id="views"></main>
   </div>
 </div>

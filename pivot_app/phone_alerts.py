@@ -16,12 +16,13 @@ import time
 import urllib.request
 
 DEFAULT_SERVER = os.environ.get("PIVOT_NTFY_SERVER") or "https://ntfy.sh"     # env: for tests only
-KINDS = {"needs": "al_needs", "materials": "al_materials", "error": "al_error", "done": "al_done"}
+KINDS = {"needs": "al_needs", "materials": "al_materials", "error": "al_error", "done": "al_done", "stuck": "al_stuck"}
 STYLE = {   # title, priority (5 = urgent: loud, breaks through), tag (emoji in the notification)
     "needs": ("Pivot Bot needs you", "5", "raising_hand"),
     "materials": ("Waiting for materials", "5", "package"),
     "error": ("Pivot Bot stopped", "5", "x"),
     "done": ("Pivot Bot finished", "3", "white_check_mark"),
+    "stuck": ("Work order stuck", "4", "hourglass"),
     "test": ("Pivot Bot", "4", "bell"),
 }
 _last = {}                      # throttle: key -> time sent

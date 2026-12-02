@@ -8,6 +8,7 @@ function gate() {
   const full = ['base', 'flavour'].every(k => (F[k] || '').trim());
   b.disabled = !(App.state.browser && App.state.job !== 'running' && full);
   b.title = !App.state.browser ? 'Open the Pivot browser first' : App.state.job === 'running' ? 'A job is running' : !full ? 'Fill in the base BOM and the flavour' : '';
+  App.why(b, b.title);
 }
 function field(label, key, ph, hint, list) {
   const i = h('input', { type: 'text', value: F[key] || '', placeholder: ph, list: list || '', autocomplete: 'off' });
@@ -40,9 +41,9 @@ App.addTab({ id: 'boms', title: 'BOMs', icon: 'boms', after: 'items', onShow: ()
     field('Base BOM (code or name)', 'base', 'e.g. BOM-001-A-Bites', 'The BOM to copy. The original is never changed: Pivot\'s Duplicate makes an unsaved copy.', 'recent-base_bom'),
     h('div', { class: 'two' }, field('New flavour', 'flavour', 'e.g. Mango', '', 'recent-flavour'), field('New BOM code (optional)', 'code', 'blank = the bot suggests one', 'Blank: made from the base code, e.g. BOM-001-A-Bites + Mango = BOM-001-M-Bites. You confirm it.', 'recent-bom_code')),
     itemsBox,
-    h('div', { class: 'hint' }, 'The bot then: asks you to confirm the old flavour, swaps every item with the old flavour for the same item with the new one (production item too), asks the quantity of each Mixing input, lets you add Mixing inputs, sets code, name (flavour swapped) and Active, saves, then Update cost. Version, base qty, unit, routing, dates and Default are not touched.'),
+    h('div', { class: 'hint' }, 'What the bot does: it confirms the old flavour with you, swaps every item of the old flavour for the new one, asks the Mixing quantities, sets code, name and Active, saves, then Update cost. Version, base qty, unit, routing, dates and Default stay as they are.'),
     h('div', { class: 'toolbar', style: 'margin-top:12px' }, h('button', { class: 'btn primary', id: 'bom-start', onclick: start }, 'Start'))));
-  gate();
+  gate(); App.tidyHints(view);
 } });
 App.on('state', gate); App.on('job', gate); App.on('browser', gate);
 })();

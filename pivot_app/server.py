@@ -62,7 +62,10 @@ DEFAULT_SETTINGS = {
     "browser_view": "outside",           # "outside": its own normal window (default); "inside": shown in the Pivot tab
     # phone alerts (ntfy push app)
     "al_on": False, "al_server": "https://ntfy.sh", "al_topic": "", "al_needs": True, "al_materials": True,
-    "al_error": False, "al_done": False, "al_every": 15,
+    "al_error": False, "al_done": False, "al_every": 15, "al_stuck": False,
+    # calendar: sync by itself every N minutes while the bot is idle (0 = off); warn when a work order stays on the
+    # same step for more than N days (0 = off)
+    "cal_auto_min": 30, "stuck_days": 3,
 }
 
 
@@ -246,7 +249,7 @@ class Core:
         """Phone alerts (ntfy) for the events switched on in Settings."""
         from . import phone_alerts as P
         t = ev.get("type")
-        if t not in ("ask", "alert", "job"):
+        if t not in ("ask", "alert", "job", "sync"):
             return
         s = load_settings()
         if not s.get("al_on"):
@@ -258,6 +261,12 @@ class Core:
         elif t == "alert" and ev.get("kind") == "materials":
             text = str(ev.get("text") or "waiting for materials approval")
             P.notify(s, "materials", text, throttle_key="mat:" + text, every_min=float(s.get("al_every") or 15), log=log)
+        elif t == "sync" and ev.get("state") == "done" and s.get("al_stuck"):
+            days = float(s.get("stuck_days") or 0)
+            for it in STORE.snapshot(days)["items"] if days else []:
+                if it.get("stuck"):                         # once a day per work order
+                    P.notify(s, "stuck", f"{it['doc']} ({it.get('item', '')}) has been on '{it.get('step') or it.get('status')}' "
+                             f"for {it['days_on_step']:.0f} days", throttle_key="stuck:" + it["doc"], every_min=24 * 60, log=log)
         elif t == "job" and ev.get("state") in ("finished", "error"):
             P.forget("mat:")
             stp = str(ev.get("stopped") or ev.get("text") or "")
@@ -472,6 +481,33 @@ def api_close_browser(q, body):
     if CORE.alive():
         CORE.send({"cmd": "close_browser"})
     return {"ok": True}
+
+
+# ----------------------------------------------------------------------------- calendar: sync by itself
+
+def auto_sync_loop():
+    """Every N minutes (Settings, 0 = off) sync the calendar while the Pivot browser is open and the bot is idle."""
+    last_auto = time.time()
+    while True:
+        time.sleep(30)
+        try:
+            s = load_settings()
+            every = float(s.get("cal_auto_min") or 0) * 60
+            st = CORE.state
+            if every <= 0 or not CORE.alive() or not st.get("browser") or st.get("job") == "running" \
+                    or st.get("pending_ask") or (st.get("sync") or {}).get("state") == "running":
+                continue
+            try:
+                last = time.mktime(time.strptime(STORE.data.get("last_sync") or "", "%Y-%m-%d %H:%M"))
+            except (ValueError, TypeError):
+                last = 0
+            if time.time() - max(last, last_auto) < every:
+                continue
+            last_auto = time.time()
+            CORE.publish({"type": "log", "line": f"Calendar: syncing by itself (every {every / 60:.0f} min, see Settings)"})
+            CORE.send({"cmd": "sync_list", "settings": s})
+        except Exception:
+            pass
 
 
 # ----------------------------------------------------------------------------- recent values (suggestions)
@@ -880,7 +916,7 @@ def api_config_import(q, body):
 
 @route("GET", "/api/calendar")
 def api_calendar(q, body):
-    return STORE.snapshot()
+    return STORE.snapshot(float(load_settings().get("stuck_days") or 0))
 
 
 def _need_browser():
@@ -1184,6 +1220,7 @@ def existing_instance():
 
 
 def main(argv=None):
+    threading.Thread(target=auto_sync_loop, daemon=True).start()
     try:
         gone = U.cleanup_obsolete()
         if gone:
