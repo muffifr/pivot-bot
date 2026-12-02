@@ -180,12 +180,27 @@ def open_browser(msg):
     STATE["ctx"] = ctx
     page.goto(args.url)
     print("Browser open. Log into Pivot there if asked, then open a work order.")
-    if getattr(args, "embedded", False) and getattr(args, "debug_port", 0) and not args.headless:
+    STATE["embedded"] = bool(getattr(args, "embedded", False) and getattr(args, "debug_port", 0) and not args.headless)
+    if STATE["embedded"]:
         window({"where": "inside"})                  # shown in the app's Pivot tab: park the real window off-screen
+        hide_taskbar_button()
         announce()
         check_view_link(args)
     else:
         announce()
+
+
+def hide_taskbar_button():
+    """Windows: while it is shown inside the app, the parked browser gets no taskbar button (and no Alt+Tab)."""
+    if os.name != "nt" or not STATE.get("embedded"):
+        return
+    try:
+        from . import win_taskbar
+        n = win_taskbar.hide_buttons(os.getpid())
+        if n:
+            print(f"Pivot browser hidden from the taskbar ({n} window{'s' if n > 1 else ''})")
+    except Exception:
+        pass
 
 
 def check_view_link(args):
@@ -479,6 +494,8 @@ def main():
                 if now != was_open:
                     announce()
                 was_open = now
+                if now:
+                    hide_taskbar_button()             # a new Chrome window (e.g. a popup) gets no button either
             continue
         if msg is None or msg.get("cmd") == "quit":
             break
