@@ -46,14 +46,14 @@ function draw() {
   const t = today(), wos = ((data.cal || {}).items || []).filter(x => x.date === t && !x.void);
   const todayCard = h('div', { class: 'card' }, h('h3', {}, 'Today', h('small', {}, wos.length ? `${wos.length} work order${wos.length > 1 ? 's' : ''}, ${wos.filter(x => x.complete).length} complete` : (data.cal.last_sync ? 'from the last calendar sync' : 'sync the calendar to see them'))),
     wos.length ? h('div', { class: 'list' }, wos.sort((a, b) => a.doc.localeCompare(b.doc)).map(w => h('div', { class: 'item' },
-      h('div', { class: 'grow' }, w.doc, h('small', {}, [w.item, w.step ? 'Step: ' + w.step : ''].filter(Boolean).join('   -   '))),
+      h('div', { class: 'grow' }, w.doc, h('small', {}, [w.item, w.step ? 'Step: ' + w.step : '', w.note ? 'Note: ' + w.note : ''].filter(Boolean).join('   -   '))),
       h('span', { class: 'chip ' + (w.stuck ? 'bad' : w.complete ? 'done' : 'run') }, w.stuck ? `stuck ${Math.floor(w.days_on_step)} d` : (w.status || '?')))))
       : h('div', { class: 'empty' }, svg('calendar'), 'No work orders dated today.'));
 
   const stuck = ((data.cal || {}).items || []).filter(x => x.stuck).sort((a, b) => b.days_on_step - a.days_on_step);
   const stuckCard = stuck.length ? h('div', { class: 'card stuck-card' }, h('h3', {}, 'Stuck work orders', h('small', {}, `same step for more than ${data.cal.stuck_days} days`)),
     h('div', { class: 'list' }, stuck.slice(0, 8).map(w => h('div', { class: 'item', style: 'cursor:pointer', onclick: () => App.show('calendar') },
-      h('div', { class: 'grow' }, w.doc, h('small', {}, [w.item, w.step || w.status].filter(Boolean).join('   -   '))),
+      h('div', { class: 'grow' }, w.doc, h('small', {}, [w.item, w.step || w.status, w.note ? 'Note: ' + w.note : ''].filter(Boolean).join('   -   '))),
       h('span', { class: 'chip bad' }, `${Math.floor(w.days_on_step)} days`))))) : '';
   root.replaceChildren(status, acts, stuckCard, h('div', { class: 'home-two' }, todayCard, lastCard),
     h('div', { class: 'hint', style: 'text-align:center;margin-top:6px' }, 'Tip: Ctrl+Enter starts, Esc stops, Alt+1-9 switches tabs, Ctrl+/ shows all keys.'));

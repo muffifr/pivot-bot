@@ -156,6 +156,18 @@ class Store:
             it["details_at"] = time.strftime("%Y-%m-%d %H:%M")
             self.save()
 
+    def set_note(self, doc, note):
+        with self.lock:
+            it = self.data["items"].get(doc)
+            if not it:
+                return
+            note = note.strip()[:500]
+            if note:
+                it["note"] = note
+            else:
+                it.pop("note", None)
+            self.save()
+
     def clear(self):
         with self.lock:
             self.data = {"items": {}, "last_sync": None}

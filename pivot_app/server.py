@@ -62,7 +62,8 @@ DEFAULT_SETTINGS = {
     "browser_view": "outside",           # "outside": its own normal window (default); "inside": shown in the Pivot tab
     # phone alerts (ntfy push app)
     "al_on": False, "al_server": "https://ntfy.sh", "al_topic": "", "al_needs": True, "al_materials": True,
-    "al_error": False, "al_done": False, "al_every": 15, "al_stuck": False,
+    "al_error": False, "al_done": False, "al_every": 15, "al_stuck": False, "al_approved": True,
+    "al_cmds": True, "al_daily": False, "al_daily_time": "18:00",
     # calendar: sync by itself every N minutes while the bot is idle (0 = off); warn when a work order stays on the
     # same step for more than N days (0 = off)
     "cal_auto_min": 30, "stuck_days": 3,
@@ -249,6 +250,24 @@ class Core:
         """Phone alerts (ntfy) for the events switched on in Settings."""
         from . import phone_alerts as P
         t = ev.get("type")
+        if t == "log" and ev.get("line"):
+            self.last_line = str(ev["line"])[:200]
+        if t == "alert" and ev.get("kind") == "materials":
+            self.waiting = self.waiting if getattr(self, "waiting", None) and self.waiting["text"] == ev.get("text") \
+                else {"text": str(ev.get("text") or ""), "since": time.time()}
+        if t == "alert" and ev.get("kind") == "materials_ok":
+            self.waiting = None
+        if t == "job" and ev.get("state") in ("finished", "error"):
+            self.waiting = None
+            if ev.get("mode") == "items":
+                remember_created_items(ev)
+            if ev.get("mode") == "undo":
+                forget_deleted_items([r["name"] for r in (ev.get("results") or []) if r.get("result") in ("deleted", "not found")])
+        if t == "sync" and ev.get("state") in ("done", "error") and getattr(self, "sync_reply", None):
+            s0 = load_settings()
+            self.sync_reply = None
+            threading.Thread(target=lambda: P.send(s0.get("al_server"), s0.get("al_topic"), "Sync: " + str(ev.get("text") or ""), "reply"),
+                             daemon=True).start()
         if t not in ("ask", "alert", "job", "sync"):
             return
         s = load_settings()
@@ -261,6 +280,8 @@ class Core:
         elif t == "alert" and ev.get("kind") == "materials":
             text = str(ev.get("text") or "waiting for materials approval")
             P.notify(s, "materials", text, throttle_key="mat:" + text, every_min=float(s.get("al_every") or 15), log=log)
+        elif t == "alert" and ev.get("kind") == "materials_ok":
+            P.notify(s, "approved", str(ev.get("text") or "materials approved"), log=log)
         elif t == "sync" and ev.get("state") == "done" and s.get("al_stuck"):
             days = float(s.get("stuck_days") or 0)
             for it in STORE.snapshot(days)["items"] if days else []:
@@ -481,6 +502,193 @@ def api_close_browser(q, body):
     if CORE.alive():
         CORE.send({"cmd": "close_browser"})
     return {"ok": True}
+
+
+# ----------------------------------------------------------------------------- notes on work orders
+
+@route("POST", "/api/calendar/note")
+def api_cal_note(q, body):
+    STORE.set_note(str(body.get("doc") or ""), str(body.get("note") or ""))
+    CORE.publish({"type": "calendar", "state": "updated"})
+    return {"ok": True}
+
+
+# ----------------------------------------------------------------------------- undo the last Items run
+
+LAST_ITEMS = DATA / "last_items.json"
+
+
+def remember_created_items(ev):
+    made = [r["name"] for r in (ev.get("results") or []) if r.get("result") == "created" and r.get("name")]
+    if made:
+        LAST_ITEMS.write_text(json.dumps({"when": time.strftime("%Y-%m-%d %H:%M"), "items": made}, indent=1), encoding="utf-8")
+
+
+@route("GET", "/api/items/last")
+def api_items_last(q, body):
+    try:
+        return json.loads(LAST_ITEMS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"when": None, "items": []}
+
+
+@route("POST", "/api/items/undo")
+def api_items_undo(q, body):
+    if CORE.state["job"] == "running":
+        return {"ok": False, "error": "a job is already running"}
+    if not CORE.alive() or not CORE.state["browser"]:
+        return {"ok": False, "error": "Open the Pivot browser first."}
+    last = api_items_last(q, body)
+    names = [n for n in last.get("items", []) if n in set(body.get("names") or last.get("items", []))]
+    if not names:
+        return {"ok": False, "error": "Nothing to undo."}
+    CORE.send({"cmd": "delete_items", "names": names, "auto": bool(body.get("auto")), "settings": load_settings()})
+    return {"ok": True, "names": names}
+
+
+def forget_deleted_items(deleted):
+    try:
+        last = json.loads(LAST_ITEMS.read_text(encoding="utf-8"))
+        last["items"] = [n for n in last.get("items", []) if n not in set(deleted)]
+        LAST_ITEMS.write_text(json.dumps(last, indent=1), encoding="utf-8")
+    except (OSError, ValueError):
+        pass
+
+
+# ----------------------------------------------------------------------------- phone: commands and daily summary
+
+PHONE_STATE = DATA / "phone_state.json"
+COMMANDS = ("help", "status", "today", "stuck", "waiting", "wo", "find", "sync")
+
+
+def wo_line(it) -> str:
+    bits = [it["doc"], re.sub(r"^\S+\s+[—–]\s+", "", it.get("item") or ""), it.get("step") or it.get("status") or ""]
+    if it.get("stuck"):
+        bits.append(f"STUCK {int(it.get('days_on_step') or 0)}d")
+    if it.get("note"):
+        bits.append("note: " + it["note"])
+    return " · ".join(b for b in bits if b)
+
+
+def cal_items():
+    snap = STORE.snapshot(float(load_settings().get("stuck_days") or 0))
+    return [it for it in snap["items"] if not it.get("void")]
+
+
+def summary_text() -> str:
+    today = time.strftime("%Y-%m-%d")
+    items = cal_items()
+    t = [it for it in items if it.get("date") == today]
+    done = [it for it in t if it.get("complete")]
+    open_ = [it for it in items if not it.get("complete") and it.get("date") and it["date"] <= today]
+    stuck = [it for it in items if it.get("stuck")]
+    w = getattr(CORE, "waiting", None)
+    lines = [f"Today: {len(t)} work order(s), {len(done)} done."]
+    if open_:
+        lines.append(f"Open ({len(open_)}):")
+        lines += ["- " + wo_line(it) for it in sorted(open_, key=lambda x: x["date"], reverse=True)[:8]]
+    if stuck:
+        lines.append(f"Stuck ({len(stuck)}):")
+        lines += ["- " + wo_line(it) for it in stuck[:6]]
+    lines.append("Waiting for materials: " + (f"{w['text']} ({int((time.time() - w['since']) / 60)} min)" if w else "nothing"))
+    return "\n".join(lines)
+
+
+def answer_command(text: str) -> str:
+    words = text.strip().split()
+    cmd, rest = words[0].lower(), " ".join(words[1:])
+    st = CORE.state
+    if cmd == "help":
+        return ("Commands: status · today · stuck · waiting · wo <number> · find <words> · sync\n"
+                "e.g.  wo 110050   or   find mango cutting")
+    if cmd == "status":
+        ask = st.get("pending_ask")
+        bits = ["Pivot browser " + ("open" if st.get("browser") else "closed"),
+                "running: " + (getattr(CORE, "last_line", "") or "a job") if st.get("job") == "running" else "bot idle"]
+        if ask:
+            bits.append("WAITING FOR YOU: " + str(ask.get("text") or "").split("\n")[0][:200])
+        w = getattr(CORE, "waiting", None)
+        if w:
+            bits.append(f"waiting for materials: {w['text']}")
+        bits.append(f"last sync {STORE.data.get('last_sync') or 'never'}")
+        return "\n".join(bits)
+    if cmd == "today":
+        return summary_text()
+    if cmd == "stuck":
+        s = [it for it in cal_items() if it.get("stuck")]
+        return ("Stuck:\n" + "\n".join("- " + wo_line(it) for it in s[:12])) if s else "Nothing is stuck."
+    if cmd == "waiting":
+        w = getattr(CORE, "waiting", None)
+        return f"Waiting for materials: {w['text']} ({int((time.time() - w['since']) / 60)} min)" if w else "Nothing is waiting for materials."
+    if cmd == "wo":
+        if not rest:
+            return "Which one? e.g.  wo 110050"
+        hits = [it for it in cal_items() if rest.lower() in it["doc"].lower()]
+        if not hits:
+            return f"No work order matching {rest}. (Synced: {STORE.data.get('last_sync') or 'never'})"
+        it = hits[0]
+        return (f"{it['doc']} ({it.get('date') or 'no date'})\n{it.get('item') or ''}\nStatus: {it.get('status') or '?'}"
+                + (f"\nStep: {it['step']}" if it.get("step") else "")
+                + (f"\nOn this step for {it.get('days_on_step')} days" + (" (STUCK)" if it.get("stuck") else "") if it.get("days_on_step") else "")
+                + (f"\nNote: {it['note']}" if it.get("note") else ""))
+    if cmd == "find":
+        ws = rest.lower().split()
+        if not ws:
+            return "Find what? e.g.  find mango cutting"
+        hits = [it for it in cal_items() if all(w in " ".join(str(it.get(k) or "") for k in ("doc", "item", "bom", "status", "step", "date", "note")).lower() for w in ws)]
+        hits.sort(key=lambda x: x.get("date") or "", reverse=True)
+        return (f"Found {len(hits)}:\n" + "\n".join(f"- {it.get('date') or '?'} " + wo_line(it) for it in hits[:10])) if hits else f"Nothing found for: {rest}"
+    if cmd == "sync":
+        if not CORE.alive() or not st.get("browser"):
+            return "Cannot sync: the Pivot browser is closed on the PC."
+        if st.get("job") == "running" or (st.get("sync") or {}).get("state") == "running":
+            return "Busy right now: try again in a few minutes."
+        CORE.sync_reply = True
+        CORE.send({"cmd": "sync_list", "settings": load_settings()})
+        return "Syncing the calendar now. I will send the result."
+    return ""
+
+
+def phone_loop():
+    """Every 20 s: answer commands sent to the alert channel from the phone; send the daily summary once a day."""
+    from . import phone_alerts as P
+    since = None
+    while True:
+        time.sleep(20)
+        try:
+            s = load_settings()
+            if not s.get("al_on") or not P.clean_topic(s.get("al_topic")):
+                since = None
+                continue
+            if s.get("al_cmds"):
+                msgs = P.read_since(s.get("al_server"), s.get("al_topic"), since or "30s")
+                for m in msgs:
+                    since = m.get("id") or since
+                    text = str(m.get("message") or "").strip()
+                    if m.get("id") in P.SENT_IDS or m.get("title") or not text:
+                        continue                              # our own messages (they always have a title)
+                    if text.split()[0].lower() not in COMMANDS:
+                        continue
+                    reply = answer_command(text)
+                    if reply:
+                        CORE.publish({"type": "log", "line": f"Phone asked: {text[:60]}"})
+                        P.send(s.get("al_server"), s.get("al_topic"), reply, "reply")
+                if since is None:
+                    since = str(int(time.time()))
+            if s.get("al_daily"):
+                hhmm = str(s.get("al_daily_time") or "18:00")
+                try:
+                    state = json.loads(PHONE_STATE.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    state = {}
+                today = time.strftime("%Y-%m-%d")
+                if time.strftime("%H:%M") >= hhmm and state.get("daily") != today:
+                    ok, _ = P.send(s.get("al_server"), s.get("al_topic"), summary_text(), "daily")
+                    if ok:
+                        state["daily"] = today
+                        PHONE_STATE.write_text(json.dumps(state), encoding="utf-8")
+        except Exception:
+            pass
 
 
 # ----------------------------------------------------------------------------- calendar: sync by itself
@@ -1221,6 +1429,7 @@ def existing_instance():
 
 def main(argv=None):
     threading.Thread(target=auto_sync_loop, daemon=True).start()
+    threading.Thread(target=phone_loop, daemon=True).start()
     try:
         gone = U.cleanup_obsolete()
         if gone:

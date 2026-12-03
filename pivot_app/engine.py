@@ -1151,6 +1151,7 @@ def run_operation(page, run, op, prev):
         if prev and rule_on("chain_output"):
             set_chained_inputs(page, run, card, prev, op)
         t0 = time.time()
+        waited = False
         while not start_run().is_visible():
             run.alert("materials", f"{run.docno} {op['code']} {op['name']}: materials not approved yet")
             if req().is_visible():
@@ -1159,6 +1160,7 @@ def run_operation(page, run, op, prev):
                 run.ok(f"{op['code']}:materials", "requested")
                 if until(lambda: start_run().is_visible(), 3, 0.5):    # approved already: no need to wait
                     break
+            waited = True
             if run.auto:
                 limit = float(getattr(run.args, "wait_minutes", 60)) * 60
                 every = float(getattr(run.args, "poll_seconds", 60))
@@ -1178,6 +1180,9 @@ def run_operation(page, run, op, prev):
                 raise Quit()
             nap(0.5)
             until(lambda: start_run().is_visible(), 4)
+        if waited:                                    # it had to wait: say that it goes on now
+            run.alert("materials_ok", f"{run.docno} {op['code']} {op['name']}: materials approved after "
+                      f"{max(1, int((time.time() - t0) / 60))} min, running again")
         start_run().click()
         confirm_dialog(page, run, f"startrun_{op['key']}", wait=3)
         until(lambda: not start_run().is_visible(), 10)

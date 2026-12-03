@@ -403,6 +403,23 @@ def create_items(msg):
          warnings=run.warnings, results=run.results)
 
 
+@command("delete_items")
+def delete_items(msg):
+    """Undo the last Items run: delete exactly the items it created."""
+    from . import items as I
+    if not browser_alive():
+        send(type="job", state="error", text="The Pivot browser is not open. Click 'Open Pivot browser' first.")
+        return
+    args = make_args(msg.get("settings"))
+    auto = bool(msg.get("auto"))
+    args.yes = auto
+    E.STOP.clear()
+    send(type="job", state="running", mode="undo", auto=auto)
+    run = I.delete_items(E.live_page(STATE["ctx"]), args, msg.get("names") or [], auto, io=JsonIO())
+    send(type="job", state="finished", mode="undo", run_dir=str(run.dir), stopped=run.stopped, docno="",
+         warnings=run.warnings, results=run.results)
+
+
 @command("make_bom")
 def make_bom(msg):
     """Make a new BOM for another flavour by duplicating a base BOM (BOMs tab)."""

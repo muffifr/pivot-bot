@@ -82,8 +82,26 @@ function drawEditor() {
       edit.i >= 0 ? h('button', { class: 'btn danger', onclick: del }, 'Delete') : ''));
 }
 
-function draw() { if (!root) return; root.replaceChildren(drawCreate(), drawEditor()); gate(); App.tidyHints(root); }
+let last = { items: [] };
+async function loadLast() { try { last = await App.api('/api/items/last'); } catch (e) { last = { items: [] }; } draw(); }
+function drawUndo() {
+  if (!last.items || !last.items.length) return '';
+  const go = async () => {
+    if (!(await App.confirm(`Delete ${last.items.length} item${last.items.length > 1 ? 's' : ''} from Pivot?`,
+      'These were made by the last Items run (' + last.when + '):\n\n' + last.items.join('\n') + '\n\nOnly items with exactly these names are deleted.', 'Delete them', true))) return;
+    const r = await App.api('/api/items/undo', { names: last.items, auto: App.mode() === 'auto' });
+    if (!r.ok) return App.toast(r.error, 6000);
+    App.show('run');
+  };
+  const b = h('button', { class: 'btn warn', id: 'items-undo', onclick: go }, `Undo: delete these ${last.items.length}`);
+  b.disabled = !App.state.browser || App.state.job === 'running';
+  return h('div', { class: 'card', style: 'margin-bottom:16px' }, h('h3', {}, 'Last Items run', h('small', {}, last.when || '')),
+    h('div', { class: 'list' }, last.items.map(n => h('div', { class: 'item' }, h('div', { class: 'grow' }, n)))),
+    h('div', { class: 'toolbar', style: 'margin-top:10px' }, b), b.disabled ? h('div', { class: 'why' }, App.state.browser ? 'A run is going on.' : 'Open the Pivot browser first (top right).') : '');
+}
+function draw() { if (!root) return; root.replaceChildren(drawCreate(), drawUndo(), drawEditor()); gate(); App.tidyHints(root); }
 
-App.addTab({ id: 'items', title: 'Items', icon: 'items', after: 'calendar', onShow: load, render(view) { root = view; load(); } });
+App.addTab({ id: 'items', title: 'Items', icon: 'items', after: 'calendar', onShow: () => { load(); loadLast(); }, render(view) { root = view; load(); loadLast(); } });
+App.on('job', ev => { if (ev.state === 'finished' && (ev.mode === 'items' || ev.mode === 'undo')) setTimeout(loadLast, 500); });
 App.on('state', gate); App.on('job', gate); App.on('browser', gate);
 })();

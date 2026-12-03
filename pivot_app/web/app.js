@@ -186,6 +186,8 @@ $('#btn-sound').onclick = async () => {
   await App.api('/api/settings', { sound_alerts: Sound.on }); App.toast(Sound.on ? 'Sound on: plays on every materials check' : 'Sound off');
 };
 App.on('alert', ev => {
+  if (ev.kind === 'materials_ok') { App.toast('Materials approved: the bot goes on', 5000); return; }
+  if (ev.kind && ev.kind !== 'materials') return;
   if (!Sound.on || (ev.at && Date.now() / 1000 - ev.at > 15)) return;   // old events replayed on reconnect: stay quiet
   Sound.play();
 });
@@ -290,7 +292,7 @@ App.tidyHints = root => {                     // long help text: first sentence 
 };
 
 /* ---------- run bar: what is going on, on every tab ---------- */
-const JOB_NAMES = { new: 'New work order', resume: 'Resuming a work order', items: 'Creating items', bom: 'Making a BOM' };
+const JOB_NAMES = { new: 'New work order', resume: 'Resuming a work order', items: 'Creating items', bom: 'Making a BOM', undo: 'Deleting items (undo)' };
 App.job = { mode: '', last: '', sync: '' };
 App.on('job', ev => { if (ev.state === 'running') App.job = { mode: ev.mode || 'new', last: '', sync: App.job.sync }; drawRunbar(); });
 App.on('log', ev => { const l = (ev.line || '').replace(/^\[[\d:]+\]\s*/, '').trim(); if (l && App.state.job === 'running') { App.job.last = l; drawRunbar(); } });
@@ -551,11 +553,11 @@ function renderRun(view) {
     else if ((m = line.match(/(?:OK\s+|\] )OP-(\d+)(?::(?:setup|start_run|output_entered)|: trying machine)/))) setChip(+m[1], 'active');
   });
   App.on('job', ev => {
-    const wo = !(ev.mode === 'items' || ev.mode === 'bom');
+    const wo = !(ev.mode === 'items' || ev.mode === 'bom' || ev.mode === 'undo');
     if (ev.state === 'running') { ops.classList.toggle('hidden', !wo); progress.classList.toggle('hidden', !wo); }
     if (!wo) {                                       // Items / BOMs tab job: no work order steps to show
-      const what = ev.mode === 'bom' ? 'BOM' : 'Items';
-      if (ev.state === 'running') { ops.innerHTML = ''; bar.style.width = '0%'; setBanner('stop', ev.mode === 'bom' ? 'Making the BOM...' : 'Creating items...', 'run'); }
+      const what = ev.mode === 'bom' ? 'BOM' : ev.mode === 'undo' ? 'Undo' : 'Items';
+      if (ev.state === 'running') { ops.innerHTML = ''; bar.style.width = '0%'; setBanner('stop', ev.mode === 'bom' ? 'Making the BOM...' : ev.mode === 'undo' ? 'Deleting the items of the last run...' : 'Creating items...', 'run'); }
       else if (ev.state === 'finished') { const stp = ev.stopped || '', fin = /^finished/.test(stp); setBanner(fin ? 'ok' : /stopped by you/i.test(stp) ? 'stop' : 'bad', (fin ? what + ': ' : what + ' stopped: ') + stp + (ev.warnings && ev.warnings.length ? '. Notes: ' + ev.warnings.join(' | ') : ''), fin ? 'ok' : 'bad'); }
       return;
     }

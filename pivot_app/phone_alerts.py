@@ -13,19 +13,25 @@ import re
 import secrets
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 DEFAULT_SERVER = os.environ.get("PIVOT_NTFY_SERVER") or "https://ntfy.sh"     # env: for tests only
-KINDS = {"needs": "al_needs", "materials": "al_materials", "error": "al_error", "done": "al_done", "stuck": "al_stuck"}
+KINDS = {"needs": "al_needs", "materials": "al_materials", "error": "al_error", "done": "al_done", "stuck": "al_stuck",
+         "approved": "al_approved", "reply": "al_cmds", "daily": "al_daily"}
 STYLE = {   # title, priority (5 = urgent: loud, breaks through), tag (emoji in the notification)
     "needs": ("Pivot Bot needs you", "5", "raising_hand"),
     "materials": ("Waiting for materials", "5", "package"),
     "error": ("Pivot Bot stopped", "5", "x"),
     "done": ("Pivot Bot finished", "3", "white_check_mark"),
     "stuck": ("Work order stuck", "4", "hourglass"),
+    "approved": ("Materials approved", "4", "white_check_mark"),
+    "reply": ("Pivot Bot", "3", "robot"),
+    "daily": ("Daily summary", "3", "clipboard"),
     "test": ("Pivot Bot", "4", "bell"),
 }
 _last = {}                      # throttle: key -> time sent
+SENT_IDS = set()                # ids of messages this app sent (commands on the same channel ignore them)
 _lock = threading.Lock()
 
 
@@ -71,11 +77,48 @@ def send(server: str, topic: str, text: str, kind: str = "test") -> tuple:
         seen = list(dict.fromkeys(errors))
         return False, f"Could not reach {server} (tried {len(errors)} times). " + " | ".join(seen[:4])
     try:
-        if json.loads(body).get("id"):
+        mid = json.loads(body).get("id")
+        if mid:
+            SENT_IDS.add(mid)
             return True, "Alert sent"
     except ValueError:
         pass
     return False, "ntfy says: " + re.sub(r"\s+", " ", body)[:200]
+
+
+def read_since(server: str, topic: str, since: str) -> list:
+    """Messages on the channel after `since` (a message id, or e.g. '60s'). [] if it cannot be reached."""
+    from . import updater as U
+    topic = clean_topic(topic)
+    server = (server or DEFAULT_SERVER).strip().rstrip("/")
+    if not re.match(r"https?://", server):
+        server = "https://" + server
+    url = f"{server}/{topic}/json?poll=1&since={urllib.parse.quote(str(since))}"
+    headers = {"User-Agent": "PivotBot-Alerts"}
+    body = None
+    for fn in (lambda: _get(url, headers, U._ssl_context()), lambda: _get(url, headers, _plain_context()),
+               lambda: _curl(url, None, headers)):
+        try:
+            body = fn()
+            if body is not None:
+                break
+        except Exception:
+            continue
+    out = []
+    for line in (body or "").splitlines():
+        try:
+            m = json.loads(line)
+        except ValueError:
+            continue
+        if m.get("event") == "message":
+            out.append(m)
+    return out
+
+
+def _get(url, headers, ctx):
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=20, context=ctx) as r:
+        return r.read(200000).decode("utf-8", "replace")
 
 
 def _post(url, data, headers, ctx):
@@ -107,7 +150,7 @@ def _curl(url, data, headers):
     curl = shutil.which("curl.exe" if os.name == "nt" else "curl")
     if not curl:
         return None
-    cmd = [curl, "-sS", "--max-time", "20", "--data-binary", "@-"]
+    cmd = [curl, "-sS", "--max-time", "20"] + (["--data-binary", "@-"] if data is not None else [])
     for k, v in headers.items():
         cmd += ["-H", f"{k}: {v}"]
     r = subprocess.run(cmd + [url], input=data, capture_output=True, timeout=30,

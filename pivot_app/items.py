@@ -277,3 +277,73 @@ def create_items(page, args, items, auto, io=None):
         run.stopped = f"unexpected error: {type(e).__name__}: {e}"
     run.log(f"Stopped because: {run.stopped}")
     return run
+
+
+# ----------------------------------------------------------------------------- undo: delete what a run created
+
+def _row_of(page, name):
+    """The Items list row whose Name is exactly `name` (any capitals), after searching for it. None if not there."""
+    box = _search_box(page)
+    if box is not None:
+        box.fill("")
+        box.press_sequentially(name, delay=10)
+        E.nap(0.8)
+        E.until(lambda: all(name.split(" ")[0].lower() in n.lower() for n in _names_on_screen(page)), 10)
+        E.nap(0.5)
+    want = re.sub(r"\s+", " ", name).strip().lower()
+    i = page.evaluate("""w => { for (const t of document.querySelectorAll('table')) { if (t.offsetParent === null) continue;
+        const hdr = [...t.querySelectorAll('thead th')].map(h => h.innerText.trim().toLowerCase()), ni = hdr.indexOf('name');
+        if (ni < 0) continue; const rows = [...t.querySelectorAll('tbody tr')];
+        for (let k = 0; k < rows.length; k++) { const c = rows[k].querySelectorAll('td')[ni];
+          if (c && c.innerText.trim().replace(/\\s+/g, ' ').toLowerCase() === w) return k; } } return -1; }""", want)
+    if i < 0:
+        return None
+    return page.locator("table:visible tbody tr").nth(i)
+
+
+def delete_items(page, args, names, auto, io=None):
+    """Delete exactly these items (by exact name) from Pivot's Items list. Returns the Run (results: name/result)."""
+    run = E.Run(args, auto, io)
+    url = getattr(args, "items_url", "") or DEFAULT_ITEMS_URL
+    run.log(f"Undo: deleting {len(names)} item(s): " + ", ".join(names))
+    try:
+        open_items_page(page, run, url)
+        for n, name in enumerate(names, 1):
+            E.check_stop()
+            row = _row_of(page, name)
+            if row is None:
+                run.results.append({"name": name, "result": "not found"})
+                run.log(f"{name}: not in Pivot's list (already deleted?)")
+                continue
+            if not run.confirm(f"Delete item '{name}' from Pivot?"):
+                run.stopped = f"you stopped before deleting {name}"
+                raise E.Quit()
+            b = row.get_by_role("button", name=re.compile(r"delete|remove", re.I))
+            (b.first if b.count() else row.locator("button").last).click()
+            dlg = E.dialog(page)
+            try:
+                dlg.wait_for(state="visible", timeout=4000)
+                ok = dlg.get_by_role("button", name=re.compile(r"^\s*(delete|remove|yes|confirm|ok)\b", re.I))
+                if ok.count():
+                    ok.first.click()
+                E.until(lambda: not dlg.is_visible(), 8)
+            except Exception:
+                pass
+            E.nap(1.0)
+            if _row_of(page, name) is not None:
+                run.manual(page, "item_delete", f"'{name}' is still in the list after Delete. Delete it yourself, then continue.")
+            run.results.append({"name": name, "result": "deleted"})
+            run.ok(f"deleted:{name}")
+        gone = sum(r["result"] == "deleted" for r in run.results)
+        run.stopped = f"finished: {gone} deleted" + (f", {len(run.results) - gone} not found" if len(run.results) > gone else "")
+    except E.Quit as e:
+        if isinstance(e, E.Stopped) and not run.stopped:
+            run.stopped = "stopped by you (Stop button)"
+    except Exception as e:
+        try:
+            run.debug(page, "undo_error")
+        except Exception:
+            pass
+        run.stopped = f"unexpected error: {type(e).__name__}: {e}"
+    run.log(f"Stopped because: {run.stopped}")
+    return run

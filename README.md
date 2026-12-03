@@ -147,6 +147,16 @@ Never included: the files that point to this PC's Python, logs. The other person
   (red dot on the day). Optional phone alert (Settings → Phone alerts), once a day per work order.
 - **Repeat:** on a calendar card, fills New work order with that one's item, BOM and quantity.
 
+## Phone commands, daily summary, notes, week view, undo (4.5)
+- **Ask from your phone:** in the ntfy app, send to your alert channel: `today`, `stuck`, `waiting`, `status`,
+  `wo 110050`, `find mango`, `sync`, `help`. The app answers on the same channel within ~30 s while it runs. Only
+  questions: nothing can be started or stopped from the phone. Other messages are ignored.
+- **Daily summary:** Settings → Phone alerts → once a day at the time you set.
+- **Materials approved:** when the bot had to wait and then goes on, your phone gets told (on by default).
+- **Notes:** a note box on each work order card in the Calendar; shown on Home, searchable, in phone replies.
+- **Week view:** Calendar → Week: the days as rows with each work order's item, step, stuck flag and note.
+- **Undo items:** Items tab → "Last Items run" → deletes exactly the items that run created (after a confirm).
+
 ## Screen basics (4.4)
 - Top bar: Ask me / Auto, 🔔 sound, the Pivot chip (grey = closed: click to open; green = open). **Stop** only shows
   while something runs; **▾** next to it has Force stop.

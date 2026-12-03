@@ -12,7 +12,43 @@ const statusClass = it => it.complete ? 'done' : /draft/i.test(it.status) ? 'ski
 let root, timer, query = '';
 // search: every word must appear in the work order number, item, BOM, status, step or date (any capitals)
 const words = () => query.toLowerCase().split(/\s+/).filter(Boolean);
-const matches = it => { const t = [it.doc, it.item, it.bom, it.status, it.step, it.date].join(' ').toLowerCase(); return words().every(w => t.includes(w)); };
+const matches = it => { const t = [it.doc, it.item, it.bom, it.status, it.step, it.date, it.note].join(' ').toLowerCase(); return words().every(w => t.includes(w)); };
+let mode = (() => { try { return localStorage.getItem('pivot_cal_mode') || 'month'; } catch (e) { return 'month'; } })();
+const setMode = m => { mode = m; try { localStorage.setItem('pivot_cal_mode', m); } catch (e) {} draw(); };
+const monday = d => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - (x.getDay() + 6) % 7); return x; };
+let weekStart = monday(new Date());
+function noteBox(it) {
+  const t = h('textarea', { class: 'wo-note', rows: 1, placeholder: 'Note (e.g. waiting for sugar delivery)', maxlength: 500 }, it.note || '');
+  t.onchange = async () => { await App.api('/api/calendar/note', { doc: it.doc, note: t.value }); it.note = t.value.trim(); App.toast('Note saved', 1500); };
+  return t;
+}
+function weekCard() {
+  const days = [...Array(7)].map((_, i) => { const d = new Date(weekStart); d.setDate(d.getDate() + i); return d; });
+  const map = byDate(), end = days[6];
+  const label = `${days[0].toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} - ${end.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+  const rows = days.map(d => {
+    const k = iso(d), list = (map[k] || []).filter(it => !query.trim() || matches(it)).sort((a, b) => a.doc.localeCompare(b.doc));
+    return h('div', { class: 'wk-day' + (k === iso(today) ? ' today' : '') + (k === selected ? ' sel' : ''), onclick: () => { selected = k; draw(); } },
+      h('div', { class: 'wk-date' }, h('b', {}, d.toLocaleDateString('en-GB', { weekday: 'short' })), h('span', {}, d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }))),
+      h('div', { class: 'wk-list' }, list.length ? list.map(it => h('div', { class: 'wk-wo' + (it.stuck ? ' stuck' : '') },
+        h('b', {}, it.doc), h('span', { class: 'grow' }, [String(it.item || '').replace(/^\S+\s+[—–]\s+/, ''), it.step].filter(Boolean).join('  ·  '), it.note ? h('em', {}, '  ' + it.note) : ''),
+        it.stuck ? h('span', { class: 'chip bad' }, `stuck ${Math.floor(it.days_on_step)} d`) : h('span', { class: 'chip ' + statusClass(it) }, it.status || '?')))
+        : h('span', { class: 'hint' }, '-')));
+  });
+  return h('div', { class: 'card' },
+    h('div', { class: 'cal-head' },
+      h('button', { class: 'btn small', onclick: () => { weekStart.setDate(weekStart.getDate() - 7); draw(); } }, '‹'),
+      h('h3', {}, label),
+      h('button', { class: 'btn small', onclick: () => { weekStart.setDate(weekStart.getDate() + 7); draw(); } }, '›'),
+      h('button', { class: 'btn small', onclick: () => { weekStart = monday(today); selected = iso(today); draw(); } }, 'This week'),
+      modeSwitch(), h('div', { class: 'grow' }),
+      h('span', { class: 'hint', id: 'cal-sync-text' }, syncText || (DATA.last_sync ? `Last sync: ${DATA.last_sync}` : 'Not synced yet')),
+      h('button', { class: 'btn primary', id: 'cal-sync', onclick: sync }, 'Sync from Pivot')),
+    h('div', { class: 'wk' }, rows));
+}
+function modeSwitch() {
+  return h('div', { class: 'seg small' }, ['month', 'week'].map(m => h('button', { class: mode === m ? 'on' : '', onclick: () => setMode(m) }, m === 'month' ? 'Month' : 'Week')));
+}
 
 async function load() { DATA = await App.api('/api/calendar'); draw(); }
 function gate() {
@@ -45,6 +81,7 @@ function draw() {
       h('h3', {}, MONTH(cursor)),
       h('button', { class: 'btn small', onclick: () => { cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1); draw(); } }, '›'),
       h('button', { class: 'btn small', onclick: () => { cursor = new Date(today.getFullYear(), today.getMonth(), 1); selected = iso(today); draw(); } }, 'Today'),
+      modeSwitch(),
       h('div', { class: 'grow' }),
       h('span', { class: 'hint', id: 'cal-sync-text' }, syncText || (DATA.last_sync ? `Last sync: ${DATA.last_sync}` : 'Not synced yet')),
       h('button', { class: 'btn primary', id: 'cal-sync', onclick: sync }, 'Sync from Pivot')),
@@ -64,6 +101,7 @@ function draw() {
         h('button', { class: 'btn small', title: 'Show this work order in the Pivot browser', onclick: () => openWo(it.doc) }, 'Open in Pivot'),
         h('span', { class: 'chip ' + statusClass(it) }, it.status || '?'))),
       h('div', { class: 'wo-item' }, it.item || '(item not read)'),
+      noteBox(it),
       it.stuck ? h('div', { class: 'stuck-line' }, `Stuck: ${Math.floor(it.days_on_step)} days on this step`) : '',
       h('div', { class: 'wo-step' }, it.step_error ? h('span', { class: 'err' }, 'Could not load steps: ' + it.step_error)
         : it.step ? ['Step: ', h('b', {}, it.step)] : h('span', { class: 'hint' }, 'Step not loaded yet (use "Load steps for this day")')),
@@ -76,12 +114,12 @@ function draw() {
     if (!hits.length) res.append(h('div', { class: 'empty' }, svg('inbox'), 'Nothing found. Sync from Pivot if it is new.'));
     else res.append(h('div', { class: 'list cal-results' }, hits.sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.doc.localeCompare(b.doc)).slice(0, 200).map(it =>
       h('div', { class: 'item' + (it.date === selected ? ' on' : ''), style: it.date ? 'cursor:pointer' : '', onclick: () => {
-          if (!it.date) return; const d = new Date(it.date + 'T00:00'); cursor = new Date(d.getFullYear(), d.getMonth(), 1); selected = it.date; draw(); } },
+          if (!it.date) return; const d = new Date(it.date + 'T00:00'); cursor = new Date(d.getFullYear(), d.getMonth(), 1); weekStart = monday(d); selected = it.date; draw(); } },
         h('div', { class: 'grow' }, it.doc, h('small', {}, [it.date ? new Date(it.date + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '(no date)', it.item, it.step ? 'Step: ' + it.step : ''].filter(Boolean).join('   -   '))),
         h('span', { class: 'chip ' + statusClass(it) }, it.status || '?')))));
     side = h('div', { class: 'cal-side' }, res, selected ? right : '');
   }
-  root.replaceChildren(h('div', { class: 'cal-layout' }, left, side));
+  root.replaceChildren(h('div', { class: 'cal-layout' }, mode === 'week' ? weekCard() : left, side));
   gate();
 }
 async function openWo(doc) {
