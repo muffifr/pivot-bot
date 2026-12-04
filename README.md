@@ -4,7 +4,15 @@ A control panel for the Pivot work order bot. You fill in a form (or import your
 Start. The bot works in its own Chromium window. Everything runs on your computer; nothing is sent anywhere.
 
 ## Start it
-- **Windows:** double-click **`Start Pivot Bot.vbs`**. No black window appears; the app opens in its own window. The very
+- **Windows, easiest:** download **`PivotBot-Setup.exe`** from the latest GitHub release and run it (no admin needed, no
+  Python needed: it brings its own Python and Pivot browser). It adds Pivot Bot to the Start menu (and the Desktop if you
+  tick it) and to "Installed apps", from where it can be uninstalled. It installs to `%LOCALAPPDATA%\Programs\Pivot Bot`.
+  - Updates work the same as in the folder version (Updates tab, pivot-app.zip).
+  - Moving from the folder version: update the folder version to 4.6 or newer and start it once, close it, then install.
+    The first start of the installed app copies its settings, templates, calendar, history and Pivot login. Or paste
+    the old folder in Updates > "Bring over settings from the old Pivot Bot folder". The old folder is not changed.
+  - Uninstall keeps `pivot_data` (your data) in the install folder.
+- **Windows, folder version:** double-click **`Start Pivot Bot.vbs`**. No black window appears; the app opens in its own window. The very
   first time a setup window shows for a few minutes (it installs what the app needs). Needs Python 3.10+ from python.org
   with "Add python.exe to PATH" ticked.
 - Optional: double-click **`Create Desktop Shortcut.vbs`** once to get a "Pivot Bot" icon on your Desktop.
