@@ -141,6 +141,18 @@ Alerts go from this PC through the ntfy server to your phone.
 - **History:** the search box looks inside every run's log (work order number, item, BOM, flavour, error text) and
   shows the matching line.
 
+## Switch Ask / Auto during a run (4.6.1)
+- Click **Ask me / Auto** in the top bar, or the **Ask ⇄ / Auto ⇄** button on the run bar, while a run goes on: the run
+  switches at once, no need to stop it. From the phone, send `auto` or `ask` (and `mode` to see which one is on).
+- A question that is already open still needs an answer.
+
+## Lighter (4.6.1)
+- The app window runs without the browser's own background work (updates, sync, translate, shopping).
+- The Pivot tab stops its picture while the app window is minimized.
+- Settings > General: close the Pivot browser when idle for N minutes (0 = never). Login is kept.
+- At start, the app keeps only the 5 newest update backups and removes debug screenshots older than 60 days (run logs stay).
+- Items tab: **Copy** next to a template makes a new template from it.
+
 ## Share this app (Settings)
 **Settings → Share this app** makes a ready-to-send zip in your Downloads folder (the folder opens with it selected).
 Tick what of your data goes in: settings + update link, process list and rules, templates, item templates, remembered

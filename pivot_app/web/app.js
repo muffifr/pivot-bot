@@ -245,7 +245,13 @@ const setTheme = t => { document.documentElement.dataset.theme = t; localStorage
 $('#btn-theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
 setTheme(document.documentElement.dataset.theme);
 window.addEventListener('beforeunload', e => { if (App.state.job === 'running') { e.preventDefault(); e.returnValue = ''; } });
-$$('input[name=mode]').forEach(r => r.onchange = () => localStorage.setItem('pivot_mode', App.mode()));
+// the Ask/Auto switch: the default for new runs, and it also switches a run that is going on (no need to stop it)
+App.setModeRadio = m => { const r = $(`input[name=mode][value=${m}]`); if (r) r.checked = true; try { localStorage.setItem('pivot_mode', m); } catch (e) {} };
+App.switchLive = async auto => { const r = await App.api('/api/job/mode', { auto }); if (!r.ok) App.toast(r.error, 4000); };
+$$('input[name=mode]').forEach(r => r.onchange = () => {
+  try { localStorage.setItem('pivot_mode', App.mode()); } catch (e) {}
+  if (App.state.job === 'running' && !!App.state.auto !== (App.mode() === 'auto')) App.switchLive(App.mode() === 'auto');
+});
 
 /* ---------- live events ---------- */
 function connect() {
@@ -261,7 +267,8 @@ function connect() {
     const ev = JSON.parse(m.data);
     if (ev.type === 'worker') { App.state.worker = !!ev.ready; if (!ev.ready) { App.state.browser = false; App.state.job = 'idle'; App.state.pending_ask = null; } }
     if (ev.type === 'browser') { App.state.browser = !!ev.ready; App.opening = false; }
-    if (ev.type === 'job') { App.state.job = ev.state === 'running' ? 'running' : 'idle'; if (ev.state !== 'running') App.state.pending_ask = null; }
+    if (ev.type === 'job') { App.state.job = ev.state === 'running' ? 'running' : 'idle'; if (ev.state !== 'running') App.state.pending_ask = null; else App.state.auto = !!ev.auto; }
+    if (ev.type === 'mode') { App.state.auto = !!ev.auto; App.setModeRadio(ev.auto ? 'auto' : 'ask'); drawRunbar(); App.toast(ev.auto ? 'Now in Auto mode: no questions before saving' : 'Now in Ask mode: the bot asks before each save', 3000); }
     if (ev.type === 'ask') { App.state.pending_ask = ev; showAsk(ev); }
     if (ev.type === 'ask_closed') { App.state.pending_ask = null; closeAsk(ev.id); }
     updateHeader();
@@ -309,8 +316,11 @@ function drawRunbar() {
       h('button', { class: 'btn small primary', onclick: () => openAsk() }, 'Answer'), watch);
   } else if (run) {
     bar.className = 'runbar run';
+    const auto = !!s.auto;
+    const modeBtn = h('button', { class: 'btn small mode-chip' + (auto ? ' auto' : ''), title: auto ? 'Running in Auto mode: click to switch to Ask (the bot asks before each save)' : 'Running in Ask mode: click to switch to Auto (no questions before saving)',
+      onclick: () => App.switchLive(!auto) }, auto ? 'Auto  ⇄' : 'Ask  ⇄');
     bar.replaceChildren(h('span', { class: 'spin' }), h('b', {}, JOB_NAMES[App.job.mode] || 'Running'), h('span', { class: 'grow' }, App.job.last.slice(0, 150)),
-      watch, h('button', { class: 'btn small warn', onclick: () => App.api('/api/stop', {}) }, 'Stop'));
+      modeBtn, watch, h('button', { class: 'btn small warn', onclick: () => App.api('/api/stop', {}) }, 'Stop'));
   } else {
     bar.className = 'runbar run';
     bar.replaceChildren(h('span', { class: 'spin' }), h('b', {}, 'Calendar'), h('span', { class: 'grow' }, sync.slice(0, 150)));
@@ -639,6 +649,8 @@ App.addTab({ id: 'settings', title: 'Settings', render(view) {
     cards.general.replaceChildren(h('h3', {}, 'General'),
       h('label', { class: 'field' }, h('span', {}, 'Mode when the app starts'), dm),
       h('label', { class: 'field' }, h('span', {}, 'Browser'), ch),
+      f('Close the Pivot browser when idle for (minutes, 0 = never)', 'idle_close_min', { type: 'number', min: 0 },
+        'Saves memory. "Idle" = no run, no sync and no page change in the Pivot browser. Your Pivot login is kept. While it is closed, the calendar does not sync by itself and the phone "sync" command cannot run.'),
       h('div', { class: 'two' }, f('Auto mode: wait for materials (minutes)', 'wait_minutes', { type: 'number' }), f('Auto mode: re-check every (seconds)', 'poll_seconds', { type: 'number' })),
       f('Receipt and floor location', 'location'), saveRow());
     cards.pivot.replaceChildren(h('h3', {}, 'Pivot addresses', h('small', {}, 'only change these if Pivot moves')),

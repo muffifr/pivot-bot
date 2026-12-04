@@ -273,6 +273,36 @@ def install_zip(data: bytes, data_dir: Path, sha256: str | None = None) -> dict:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def tidy(data_dir: Path, keep_backups: int = 5, debug_days: int = 60) -> dict:
+    """Free disk space: keep only the newest update backups, and drop old debug screenshots/pages from runs/.
+    Run logs (History) are kept. Never raises."""
+    out = {"backups": 0, "debug_files": 0, "bytes": 0}
+    try:
+        bks = sorted((b for b in backups_dir(data_dir).iterdir() if b.is_dir()), key=lambda b: b.stat().st_mtime, reverse=True)
+        for b in bks[keep_backups:]:
+            out["bytes"] += sum(f.stat().st_size for f in b.rglob("*") if f.is_file())
+            shutil.rmtree(b, ignore_errors=True)
+            out["backups"] += 1
+    except OSError:
+        pass
+    cut = time.time() - debug_days * 86400
+    runs = Path(data_dir) / "runs"
+    if runs.is_dir():
+        for d in runs.iterdir():
+            try:
+                if not d.is_dir() or d.stat().st_mtime > cut:
+                    continue
+                for f in d.iterdir():
+                    if f.is_file() and (f.suffix.lower() in (".png", ".html", ".mhtml") or f.name.endswith("_controls.txt")) \
+                            and f.stat().st_mtime < cut:
+                        out["bytes"] += f.stat().st_size
+                        f.unlink()
+                        out["debug_files"] += 1
+            except OSError:
+                pass
+    return out
+
+
 def list_backups(data_dir: Path):
     return sorted([b.name for b in backups_dir(data_dir).iterdir() if b.is_dir()], reverse=True)
 

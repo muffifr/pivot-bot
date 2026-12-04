@@ -72,6 +72,8 @@ function start() {
   cdp.send('Page.startScreencast', { format: 'jpeg', quality: sharp ? 85 : 65, maxWidth: Math.round(r.width * dpr), maxHeight: Math.round(r.height * dpr), everyNthFrame: 1 }).catch(() => {});
 }
 function stop() { if (cdp) cdp.send('Page.stopScreencast').catch(() => {}); }
+// no picture while the app window is minimized or hidden: nobody sees it, and making it costs CPU
+document.addEventListener('visibilitychange', () => { if (!shown) return; if (document.hidden) stop(); else start(); });
 
 // keep the browser window the same size as this panel (only while it is inside the app)
 async function fit() {
@@ -126,7 +128,7 @@ async function poll() {
   }
   drawTabs();
   if (shown && cdp) measure();
-  pollT = setTimeout(poll, shown ? 1500 : 4000);
+  pollT = setTimeout(poll, document.hidden ? 15000 : shown ? 1500 : 4000);
 }
 
 function drawTabs() {

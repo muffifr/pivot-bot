@@ -69,6 +69,7 @@ class Stopped(Quit):
 
 
 STOP = threading.Event()      # set by the UI/worker to stop the run at the next safe point
+LIVE = {"auto": None}         # the app's Ask/Auto switch during a run (None = use the mode the run started with)
 
 
 def check_stop():
@@ -581,8 +582,8 @@ class ConsoleIO:
 class Run:
     def __init__(self, args, auto=False, io=None):
         self.io = io or ConsoleIO()
-        self.auto = bool(auto)                       # unattended: never wait for a human
-        self.yes = self.auto or bool(getattr(args, "yes", False))   # skip the "are you sure" questions
+        self._auto = bool(auto)
+        self._yes = bool(getattr(args, "yes", False))
         self.warnings = []
         self.dir = Path("runs") / dt.datetime.now().strftime("%Y%m%d_%H%M%S")
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -593,6 +594,16 @@ class Run:
         self.stopped = ""
         self.last_ok = ""
         self.n_debug = 0
+
+    @property
+    def auto(self):
+        """Unattended: never wait for a human. Can be switched while the run goes on (app / phone)."""
+        return self._auto if LIVE["auto"] is None else bool(LIVE["auto"])
+
+    @property
+    def yes(self):
+        """Skip the "are you sure" questions (auto mode, or --yes on the command line)."""
+        return self.auto or self._yes
 
     def log(self, msg):
         line = f"[{dt.datetime.now().strftime('%H:%M:%S')}] {msg}"

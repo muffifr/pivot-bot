@@ -67,7 +67,7 @@ DEFAULT_SETTINGS = {
     "al_cmds": True, "al_daily": False, "al_daily_time": "18:00",
     # calendar: sync by itself every N minutes while the bot is idle (0 = off); warn when a work order stays on the
     # same step for more than N days (0 = off)
-    "cal_auto_min": 30, "stuck_days": 3,
+    "cal_auto_min": 30, "stuck_days": 3, "idle_close_min": 0,
 }
 
 
@@ -190,7 +190,7 @@ class Core:
         self.lock = threading.Lock()
         self.subs: list[queue.Queue] = []
         self.buffer = collections.deque(maxlen=4000)
-        self.state = {"worker": False, "browser": False, "job": "idle", "pending_ask": None, "last_result": None}
+        self.state = {"worker": False, "browser": False, "job": "idle", "pending_ask": None, "last_result": None, "auto": False}
         self.clients = 0                  # open control-panel windows (live event connections)
         self.seen_client = False
         self.gone_since = None
@@ -228,7 +228,7 @@ class Core:
             self.state["browser"] = bool(ev.get("ready"))
         elif t == "job":
             if ev.get("state") == "running":
-                self.state.update(job="running", last_result=None)
+                self.state.update(job="running", last_result=None, auto=bool(ev.get("auto")))
             elif ev.get("state") in ("finished", "error"):
                 self.close_pending()
                 self.state.update(job="idle", last_result=ev)
@@ -237,6 +237,8 @@ class Core:
                 stp = str(ev.get("stopped") or "")
                 if ev.get("state") == "finished" and stp and not re.match(r"(finished|stopped by you)", stp, re.I):
                     threading.Thread(target=lambda d=ev.get("run_dir"): self.publish(copy_debug(d)), daemon=True).start()
+        elif t == "mode":
+            self.state["auto"] = bool(ev.get("auto"))
         elif t == "ask":
             self.state["pending_ask"] = ev
         elif t == "ask_closed":
@@ -559,7 +561,16 @@ def forget_deleted_items(deleted):
 # ----------------------------------------------------------------------------- phone: commands and daily summary
 
 PHONE_STATE = DATA / "phone_state.json"
-COMMANDS = ("help", "status", "today", "stuck", "waiting", "wo", "find", "sync")
+COMMANDS = ("help", "status", "today", "stuck", "waiting", "wo", "find", "sync", "auto", "ask", "mode")
+
+
+def switch_mode(auto: bool, by: str = "") -> str:
+    """Ask <-> Auto for the run going on now. Returns "" when done, else why not."""
+    st = CORE.state
+    if st.get("job") != "running" or not CORE.alive():
+        return "No run is going on."
+    CORE.send({"cmd": "mode", "auto": bool(auto), "by": by})
+    return ""
 
 
 def wo_line(it) -> str:
@@ -600,12 +611,24 @@ def answer_command(text: str) -> str:
     cmd, rest = words[0].lower(), " ".join(words[1:])
     st = CORE.state
     if cmd == "help":
-        return ("Commands: status · today · stuck · waiting · wo <number> · find <words> · sync\n"
-                "e.g.  wo 110050   or   find mango cutting")
+        return ("Commands: status · today · stuck · waiting · wo <number> · find <words> · sync · auto · ask\n"
+                "e.g.  wo 110050   or   find mango cutting\n"
+                "auto / ask switch the run going on now (auto = no questions before saving).")
+    if cmd in ("auto", "ask", "mode"):
+        if cmd == "mode":
+            return ("Run going on in " + ("AUTO" if st.get("auto") else "ASK") + " mode. Send  auto  or  ask  to switch."
+                    if st.get("job") == "running" else "No run is going on.")
+        why = switch_mode(cmd == "auto", "from the phone")
+        if why:
+            return why
+        return ("Switched to AUTO: the bot goes on without asking before saves." if cmd == "auto" else
+                "Switched to ASK: the bot asks before each save again (answer on the PC).") + (
+                "\nA question is open on the PC right now: it still needs an answer." if st.get("pending_ask") else "")
     if cmd == "status":
         ask = st.get("pending_ask")
         bits = ["Pivot browser " + ("open" if st.get("browser") else "closed"),
-                "running: " + (getattr(CORE, "last_line", "") or "a job") if st.get("job") == "running" else "bot idle"]
+                ("running in " + ("AUTO" if st.get("auto") else "ASK") + " mode: " + (getattr(CORE, "last_line", "") or "a job"))
+                if st.get("job") == "running" else "bot idle"]
         if ask:
             bits.append("WAITING FOR YOU: " + str(ask.get("text") or "").split("\n")[0][:200])
         w = getattr(CORE, "waiting", None)
@@ -949,7 +972,10 @@ def api_get_settings(q, body):
 
 @route("POST", "/api/settings")
 def api_set_settings(q, body):
-    return save_settings(body)
+    r = save_settings(body)
+    if "idle_close_min" in body and CORE.alive():
+        CORE.send({"cmd": "idle_close", "min": load_settings().get("idle_close_min") or 0})
+    return r
 
 
 @route("GET", "/api/templates")
@@ -1199,6 +1225,12 @@ def api_upd_status(q, body):
             "setup_url": (m.group(1) + "/PivotBot-Setup.exe") if m else ""}
 
 
+@route("POST", "/api/job/mode")
+def api_job_mode(q, body):
+    why = switch_mode(bool(body.get("auto")), "")
+    return {"ok": not why, "error": why}
+
+
 @route("POST", "/api/install/bring_over")
 def api_bring_over(q, body):
     """Installed app: copy settings, templates, calendar, history and the Pivot login from the old folder version."""
@@ -1425,7 +1457,12 @@ def open_app_window(url: str) -> bool:
     if exe:
         args = [exe, f"--app={url}", f"--user-data-dir={DATA / 'ui_profile'}", "--window-size=1400,920",
                 "--no-first-run", "--no-default-browser-check", "--disable-session-crashed-bubble",
-                "--disable-features=ElasticOverscroll,OverscrollHistoryNavigation"]
+                # lighter: none of the browser's own background work (updates, sync, translate, shopping, suggestions)
+                "--disable-background-networking", "--disable-component-update", "--disable-sync",
+                "--disable-default-apps", "--disable-extensions", "--no-pings", "--disable-breakpad",
+                "--disable-client-side-phishing-detection", "--metrics-recording-only",
+                "--disable-features=ElasticOverscroll,OverscrollHistoryNavigation,Translate,MediaRouter,"
+                "OptimizationHints,AutofillServerCommunication,msEdgeShoppingUI,msEdgeCollections,msShowSidebar"]
         args += shlex.split(os.environ.get("PIVOT_BROWSER_ARGS", ""))
         try:
             subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **NOWIN)
@@ -1454,6 +1491,7 @@ def main(argv=None):
     threading.Thread(target=auto_sync_loop, daemon=True).start()
     threading.Thread(target=phone_loop, daemon=True).start()
     try:
+        threading.Thread(target=lambda: print("Tidy:", U.tidy(DATA), flush=True), daemon=True).start()
         gone = U.cleanup_obsolete()
         if gone:
             print("Tidied the app folder (moved to scripts/ and tools/): " + ", ".join(gone), flush=True)

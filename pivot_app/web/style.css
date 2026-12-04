@@ -241,3 +241,6 @@ textarea.wo-note{margin-top:6px;min-height:30px;resize:vertical;font-size:13px;p
 .wk-list{display:flex;flex-direction:column;gap:4px;min-width:0}
 .wk-wo{display:flex;align-items:center;gap:10px;font-size:13px;min-width:0}.wk-wo .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mute)}
 .wk-wo em{color:var(--accent);font-style:normal}.wk-wo.stuck b{color:var(--err)}
+
+/* 4.6.1: Ask/Auto switch on the run bar */
+.btn.mode-chip{font-weight:600;min-width:74px}.btn.mode-chip.auto{background:var(--accent);color:#fff;border-color:var(--accent)}

@@ -118,6 +118,11 @@ def reader():
             with ANS_CV:
                 ANSWERS[msg["id"]] = msg.get("value", "")
                 ANS_CV.notify_all()
+        elif c == "mode":                              # Ask <-> Auto while a run goes on
+            E.LIVE["auto"] = bool(msg.get("auto"))
+            print(f"Mode switched to {'AUTO: the bot no longer asks before saving' if E.LIVE['auto'] else 'ASK: the bot asks before each save again'}"
+                  + (f" ({msg['by']})" if msg.get("by") else ""), flush=True)
+            send(type="mode", auto=E.LIVE["auto"])
         elif c == "stop":
             E.STOP.set()
             with ANS_CV:
@@ -170,6 +175,7 @@ def open_browser(msg):
     from playwright.sync_api import sync_playwright
     args = make_args(msg.get("settings"))
     STATE["args"] = args
+    STATE["idle_min"] = float((msg.get("settings") or {}).get("idle_close_min") or 0)
     if ctx_alive():                       # browser still runs but all its tabs were closed: open a new tab
         STATE["ctx"].new_page().goto(args.url)
         announce()
@@ -265,7 +271,7 @@ def run_job(msg):
         send(type="job", state="error", text="The Pivot browser is not open. Click 'Open Pivot browser' first.")
         return
     args = make_args(msg.get("settings"))
-    args.yes = bool(msg.get("auto"))
+    E.LIVE["auto"] = bool(msg.get("auto"))
     E.STOP.clear()
     try:
         E.apply_config(msg.get("config"))
@@ -395,7 +401,7 @@ def create_items(msg):
         return
     args = make_args(msg.get("settings"))
     auto = bool(msg.get("auto"))
-    args.yes = auto
+    E.LIVE["auto"] = auto
     E.STOP.clear()
     send(type="job", state="running", mode="items", auto=auto)
     run = I.create_items(E.live_page(STATE["ctx"]), args, msg.get("items") or [], auto, io=JsonIO())
@@ -412,7 +418,7 @@ def delete_items(msg):
         return
     args = make_args(msg.get("settings"))
     auto = bool(msg.get("auto"))
-    args.yes = auto
+    E.LIVE["auto"] = auto
     E.STOP.clear()
     send(type="job", state="running", mode="undo", auto=auto)
     run = I.delete_items(E.live_page(STATE["ctx"]), args, msg.get("names") or [], auto, io=JsonIO())
@@ -429,7 +435,7 @@ def make_bom(msg):
         return
     args = make_args(msg.get("settings"))
     auto = bool(msg.get("auto"))
-    args.yes = auto
+    E.LIVE["auto"] = auto
     E.STOP.clear()
     send(type="job", state="running", mode="bom", auto=auto)
     note = ""
@@ -487,6 +493,12 @@ def read_processes(msg):
     send(type="processes_read", processes=[{"name": n, "optional": o, "machine": ""} for n, o in found])
 
 
+@command("idle_close")
+def idle_close(msg):
+    """Settings changed: close the Pivot browser after this many idle minutes (0 = never)."""
+    STATE["idle_min"] = float(msg.get("min") or 0)
+
+
 @command("close_browser")
 def close_browser(msg):
     try:
@@ -502,6 +514,7 @@ def main():
     threading.Thread(target=reader, daemon=True).start()
     send(type="worker", ready=True)
     was_open = False
+    last_active, last_pages = time.time(), None
     while True:
         try:
             msg = CMDS.get(timeout=2)
@@ -510,10 +523,25 @@ def main():
                 now = browser_alive()
                 if now != was_open:
                     announce()
+                    last_active = time.time()
                 was_open = now
                 if now:
                     hide_taskbar_button()             # a new Chrome window (e.g. a popup) gets no button either
+                    # idle: no command for a while and no page in the Pivot browser moved (Settings, 0 = never)
+                    idle = float(STATE.get("idle_min") or 0)
+                    try:
+                        pages = tuple(pg.url for pg in STATE["ctx"].pages)
+                    except Exception:
+                        pages = last_pages
+                    if pages != last_pages:
+                        last_pages, last_active = pages, time.time()
+                    elif idle > 0 and time.time() - last_active > idle * 60:
+                        print(f"Closed the Pivot browser: nothing happened in it for {idle:g} min (Settings > Pivot browser). "
+                              "Your login is kept: open it again any time.", flush=True)
+                        close_browser({})
+                        was_open = False
             continue
+        last_active = time.time()
         if msg is None or msg.get("cmd") == "quit":
             break
         fn = HANDLERS.get(msg.get("cmd"))

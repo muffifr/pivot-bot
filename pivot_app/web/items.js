@@ -47,6 +47,10 @@ function drawEditor() {
     return h('div', { class: 'card' }, h('h3', {}, 'Item templates'),
       h('div', { class: 'list' }, T.map((x, i) => h('div', { class: 'item' },
         h('div', { class: 'grow' }, x.name, h('small', {}, `${x.items.length} items - ${x.name_format}`)),
+        h('button', { class: 'btn small', title: 'Make a new template from this one', onclick: () => {
+          const t = JSON.parse(JSON.stringify(x)), base = x.name.replace(/ copy( \d+)?$/, '');
+          let n = base + ' copy', k = 2; while (T.some(y => y.name === n)) n = `${base} copy ${k++}`;
+          t.name = n; edit = { i: -1, t, from: x.name }; draw(); } }, 'Copy'),
         h('button', { class: 'btn small', onclick: () => { edit = { i, t: JSON.parse(JSON.stringify(x)) }; draw(); } }, 'Edit')))),
       h('div', { class: 'toolbar', style: 'margin-top:10px' }, h('button', { class: 'btn', onclick: () => {
         edit = { i: -1, t: { name: '', type: T[0] ? T[0].type : '', category: T[0] ? T[0].category : '', name_format: '{item} - {flavour} - ', items: [{ item: '', unit: '' }] } }; draw(); } }, '+ New template')));
@@ -70,7 +74,8 @@ function drawEditor() {
     const all = T.filter((_, i) => i !== edit.i); const r = await App.api('/api/item_templates', { templates: all });
     if (!r.ok) return App.toast(r.error, 6000); T = r.templates; cur = 0; edit = null; draw();
   };
-  return h('div', { class: 'card' }, h('h3', {}, edit.i < 0 ? 'New item template' : 'Edit template: ' + (T[edit.i] || {}).name),
+  return h('div', { class: 'card' }, h('h3', {}, edit.i < 0 ? (edit.from ? 'Copy of ' + edit.from : 'New item template') : 'Edit template: ' + (T[edit.i] || {}).name,
+      edit.from ? h('small', {}, 'rename it and change what you need, then Save') : ''),
     h('div', { class: 'two' }, h('label', { class: 'field' }, h('span', {}, 'Template name'), inp('name', 'e.g. Frupia')),
       h('label', { class: 'field' }, h('span', {}, 'Name format'), inp('name_format', '{item} - {flavour} - Frupia'))),
     h('div', { class: 'hint', style: 'margin:-6px 0 10px' }, '{item} = the item below, {flavour} = the flavour you type when creating.'),
