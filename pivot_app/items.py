@@ -347,3 +347,125 @@ def delete_items(page, args, names, auto, io=None):
         run.stopped = f"unexpected error: {type(e).__name__}: {e}"
     run.log(f"Stopped because: {run.stopped}")
     return run
+
+
+# ----------------------------------------------------------------------------- rename items
+
+def rename_plan(from_t: dict, flavour: str, to_t: dict | None = None, new_flavour: str = "") -> list:
+    """Old -> new names for a template's items. Change the flavour, the template (e.g. a copy with another name
+    format), or both. Items are matched by their item name; items only in the old template are left alone.
+    -> [{old, new}] (only the ones that really change)"""
+    to_t = to_t or from_t
+    old = {i["item"].strip().lower(): n for i, n in zip(clean_template(from_t)["items"], plan_items(from_t, flavour))}
+    new = {i["item"].strip().lower(): n for i, n in zip(clean_template(to_t)["items"], plan_items(to_t, new_flavour or flavour))}
+    pairs = [{"old": old[k]["name"], "new": new[k]["name"]} for k in old if k in new]
+    return [p for p in pairs if p["old"] != p["new"]]
+
+
+def clean_pairs(pairs: list) -> list:
+    out, seen = [], set()
+    for p in pairs or []:
+        o, n = re.sub(r"\s+", " ", str(p.get("old") or "")).strip(), re.sub(r"\s+", " ", str(p.get("new") or "")).strip()
+        if not o or not n or o == n or o.lower() in seen:
+            continue
+        seen.add(o.lower())
+        out.append({"old": o, "new": n})
+    return out
+
+
+def _open_edit(page, row):
+    """Open the item's edit form from its row: the Edit/pencil button, else the row itself. -> the form (dialog or page)."""
+    b = row.get_by_role("button", name=re.compile(r"edit|pencil|modify", re.I))
+    if not b.count():
+        b = row.get_by_role("link", name=re.compile(r"edit", re.I))
+    target = b.first if b.count() else row.locator("td").nth(1)
+    target.click()
+    dlg = E.dialog(page)
+    try:
+        dlg.wait_for(state="visible", timeout=6000)
+        if E.until(lambda: dlg.get_by_label("Name", exact=True).count() > 0, 6):
+            return dlg
+    except Exception:
+        pass
+    # some screens open the item as its own page
+    if E.until(lambda: page.get_by_label("Name", exact=True).count() > 0, 6):
+        return page
+    return None
+
+
+def rename_one(page, run, old, new):
+    row = _row_of(page, old)
+    if row is None:
+        return "not found"
+    form = _open_edit(page, row)
+    if form is None:
+        run.manual(page, "item_rename", f"Could not open '{old}' for editing. Rename it to '{new}' yourself "
+                   f"(Name field), save, then continue.")
+        return "renamed by you"
+    box = form.get_by_label("Name", exact=True).first
+    box.fill(new)
+    E.nap(0.3)
+    if not run.confirm(f"Rename '{old}'  ->  '{new}'?"):
+        c = form.get_by_role("button", name=re.compile(r"^\s*cancel\s*$", re.I))
+        if c.count():
+            c.first.click()
+        run.stopped = f"you stopped before renaming {old}"
+        raise E.Quit()
+    form.get_by_role("button", name=re.compile(r"^\s*(save|update)\s*$", re.I)).first.click()
+    if form is not page:
+        closed = E.until(lambda: not form.is_visible(), 15)
+    else:
+        closed = True
+        E.nap(1.5)
+    msg = E.toast(page)
+    if msg:
+        run.log(f"message after Save: {msg}")
+    if not closed or re.search(r"error|fail|invalid|required|exists|duplicate|cannot", msg or "", re.I):
+        run.manual(page, "item_rename_save", f"Renaming '{old}' did not finish"
+                   + (f" (Pivot says: '{msg}')" if msg else " (the form is still open)")
+                   + ". Fix it and save it yourself (or cancel), then continue.")
+    return "renamed"
+
+
+def rename_items(page, args, pairs, auto, io=None):
+    """Rename items in Pivot: [{old, new}] by exact old name. Returns the Run (results: old/name/result)."""
+    run = E.Run(args, auto, io)
+    url = getattr(args, "items_url", "") or DEFAULT_ITEMS_URL
+    pairs = clean_pairs(pairs)
+    run.log(f"Renaming {len(pairs)} item(s): " + "; ".join(f"{p['old']} -> {p['new']}" for p in pairs))
+    try:
+        open_items_page(page, run, url)
+        for n, p in enumerate(pairs, 1):
+            E.check_stop()
+            run.log(f"--- {n}/{len(pairs)}: {p['old']}  ->  {p['new']}")
+            if find_existing(page, run, p["new"]):
+                a = run.io.ask("choice", f"An item called '{p['new']}' already exists in Pivot. Rename '{p['old']}' anyway?",
+                               [("skip", "Skip it"), ("go", "Rename anyway"), ("q", "Stop here")])
+                if a == "q":
+                    run.stopped = f"you stopped at {p['old']} (new name already exists)"
+                    raise E.Quit()
+                if a == "skip":
+                    run.results.append({"old": p["old"], "name": p["new"], "result": "skipped (new name exists)"})
+                    continue
+            if page.url.split("#")[0].rstrip("/") != url.split("#")[0].rstrip("/"):   # an edit page: back to the list
+                open_items_page(page, run, url)
+            r = rename_one(page, run, p["old"], p["new"])
+            run.results.append({"old": p["old"], "name": p["new"], "result": r})
+            if r == "not found":
+                run.log(f"{p['old']}: not in Pivot's list (already renamed?)")
+            else:
+                run.ok(f"renamed:{p['old']}", p["new"])
+        done = sum(r["result"].startswith("renamed") for r in run.results)
+        rest = len(run.results) - done
+        run.stopped = f"finished: {done} renamed" + (f", {rest} skipped or not found" if rest else "")
+    except E.Quit as e:
+        if isinstance(e, E.Stopped) and not run.stopped:
+            run.stopped = "stopped by you (Stop button)"
+    except Exception as e:
+        try:
+            run.debug(page, "rename_error")
+        except Exception:
+            pass
+        run.stopped = f"unexpected error: {type(e).__name__}: {e}"
+    run.log(f"Stopped because: {run.stopped}")
+    return run

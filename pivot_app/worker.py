@@ -409,6 +409,23 @@ def create_items(msg):
          warnings=run.warnings, results=run.results)
 
 
+@command("rename_items")
+def rename_items(msg):
+    """Rename items in Pivot (old name -> new name)."""
+    from . import items as I
+    if not browser_alive():
+        send(type="job", state="error", text="The Pivot browser is not open. Click 'Open Pivot browser' first.")
+        return
+    args = make_args(msg.get("settings"))
+    auto = bool(msg.get("auto"))
+    E.LIVE["auto"] = auto
+    E.STOP.clear()
+    send(type="job", state="running", mode="rename", auto=auto)
+    run = I.rename_items(E.live_page(STATE["ctx"]), args, msg.get("pairs") or [], auto, io=JsonIO())
+    send(type="job", state="finished", mode="rename", run_dir=str(run.dir), stopped=run.stopped, docno="",
+         warnings=run.warnings, results=run.results)
+
+
 @command("delete_items")
 def delete_items(msg):
     """Undo the last Items run: delete exactly the items it created."""

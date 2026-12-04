@@ -4,7 +4,7 @@ const { h, svg, $ } = App;
 let root, data = { runs: [], cal: { items: [] } }, busy = false;
 const pad = n => String(n).padStart(2, '0');
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
-const KINDS = { wo: 'Work order', items: 'Items', bom: 'BOM', sync: 'Sync', snapshot: 'Snapshot' };
+const KINDS = { wo: 'Work order', items: 'Items', bom: 'BOM', sync: 'Sync', snapshot: 'Snapshot', rename: 'Rename', undo: 'Undo' };
 const when = id => { const m = id.match(/^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})/); return m ? `${m[3]}/${m[2]} ${m[4]}:${m[5]}` : id; };
 
 function action(icon, title, text, onclick, key) {

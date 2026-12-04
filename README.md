@@ -153,6 +153,13 @@ Alerts go from this PC through the ntfy server to your phone.
 - At start, the app keeps only the 5 newest update backups and removes debug screenshots older than 60 days (run logs stay).
 - Items tab: **Copy** next to a template makes a new template from it.
 
+## Rename items (Items tab, 4.6.1)
+- **By template:** pick the template and the flavour the items have now, then a new flavour and/or another template
+  (e.g. a copy with a new name format). The preview shows old -> new for each item; items are matched by item name.
+- **Type a list:** one per line, `old name => new name` (or `->`, or a Tab when pasted from Excel).
+- The bot searches each item, opens it (Edit), changes only the Name and saves. Not found -> skipped. If the new name
+  already exists, it asks. Ask mode asks before each Save. The "Last Items run" (Undo) list follows the new names.
+
 ## Share this app (Settings)
 **Settings → Share this app** makes a ready-to-send zip in your Downloads folder (the folder opens with it selected).
 Tick what of your data goes in: settings + update link, process list and rules, templates, item templates, remembered

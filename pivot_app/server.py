@@ -264,6 +264,8 @@ class Core:
             self.waiting = None
             if ev.get("mode") == "items":
                 remember_created_items(ev)
+            if ev.get("mode") == "rename":
+                renamed_items(ev)
             if ev.get("mode") == "undo":
                 forget_deleted_items([r["name"] for r in (ev.get("results") or []) if r.get("result") in ("deleted", "not found")])
         if t == "sync" and ev.get("state") in ("done", "error") and getattr(self, "sync_reply", None):
@@ -547,6 +549,47 @@ def api_items_undo(q, body):
         return {"ok": False, "error": "Nothing to undo."}
     CORE.send({"cmd": "delete_items", "names": names, "auto": bool(body.get("auto")), "settings": load_settings()})
     return {"ok": True, "names": names}
+
+
+@route("POST", "/api/items/rename_plan")
+def api_items_rename_plan(q, body):
+    """Preview: old -> new names for a template + flavour (to another template and/or flavour)."""
+    from . import items as I
+    try:
+        T = {t["name"]: t for t in I.load_templates(DATA)}
+        a, b = T.get(body.get("from") or ""), T.get(body.get("to") or body.get("from") or "")
+        if not a or not b:
+            return {"ok": False, "error": "Pick the templates."}
+        return {"ok": True, "pairs": I.rename_plan(a, body.get("flavour") or "", b, body.get("new_flavour") or "")}
+    except I.TemplateError as e:
+        return {"ok": False, "error": str(e)}
+
+
+@route("POST", "/api/items/rename")
+def api_items_rename(q, body):
+    from . import items as I
+    if CORE.state["job"] == "running":
+        return {"ok": False, "error": "a job is already running"}
+    if not CORE.alive() or not CORE.state["browser"]:
+        return {"ok": False, "error": "Open the Pivot browser first."}
+    pairs = I.clean_pairs(body.get("pairs"))
+    if not pairs:
+        return {"ok": False, "error": "Nothing to rename (give old and new names that differ)."}
+    CORE.send({"cmd": "rename_items", "pairs": pairs, "auto": bool(body.get("auto")), "settings": load_settings()})
+    return {"ok": True, "pairs": pairs}
+
+
+def renamed_items(ev):
+    """Keep the "Last Items run" list (Undo) right when its items get renamed."""
+    try:
+        m = {r["old"]: r["name"] for r in (ev.get("results") or []) if str(r.get("result", "")).startswith("renamed")}
+        if not m:
+            return
+        last = json.loads(LAST_ITEMS.read_text(encoding="utf-8"))
+        last["items"] = [m.get(n, n) for n in last.get("items", [])]
+        LAST_ITEMS.write_text(json.dumps(last, indent=1), encoding="utf-8")
+    except (OSError, ValueError, KeyError):
+        pass
 
 
 def forget_deleted_items(deleted):
@@ -1036,6 +1079,10 @@ def run_kind(lines, debug_names) -> str:
     text = "\n".join(lines[:5])
     if re.search(r"Creating \d+ item\(s\)", text):
         return "items"
+    if re.search(r"Renaming \d+ item\(s\)", text):
+        return "rename"
+    if re.search(r"Undo: deleting \d+ item\(s\)", text):
+        return "undo"
     if "New BOM for" in text:
         return "bom"
     if any(re.search(r"sync_list|details_", n) for n in debug_names):

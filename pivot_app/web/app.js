@@ -299,7 +299,7 @@ App.tidyHints = root => {                     // long help text: first sentence 
 };
 
 /* ---------- run bar: what is going on, on every tab ---------- */
-const JOB_NAMES = { new: 'New work order', resume: 'Resuming a work order', items: 'Creating items', bom: 'Making a BOM', undo: 'Deleting items (undo)' };
+const JOB_NAMES = { new: 'New work order', resume: 'Resuming a work order', items: 'Creating items', bom: 'Making a BOM', undo: 'Deleting items (undo)', rename: 'Renaming items' };
 App.job = { mode: '', last: '', sync: '' };
 App.on('job', ev => { if (ev.state === 'running') App.job = { mode: ev.mode || 'new', last: '', sync: App.job.sync }; drawRunbar(); });
 App.on('log', ev => { const l = (ev.line || '').replace(/^\[[\d:]+\]\s*/, '').trim(); if (l && App.state.job === 'running') { App.job.last = l; drawRunbar(); } });
@@ -563,11 +563,11 @@ function renderRun(view) {
     else if ((m = line.match(/(?:OK\s+|\] )OP-(\d+)(?::(?:setup|start_run|output_entered)|: trying machine)/))) setChip(+m[1], 'active');
   });
   App.on('job', ev => {
-    const wo = !(ev.mode === 'items' || ev.mode === 'bom' || ev.mode === 'undo');
+    const wo = !(ev.mode === 'items' || ev.mode === 'bom' || ev.mode === 'undo' || ev.mode === 'rename');
     if (ev.state === 'running') { ops.classList.toggle('hidden', !wo); progress.classList.toggle('hidden', !wo); }
     if (!wo) {                                       // Items / BOMs tab job: no work order steps to show
-      const what = ev.mode === 'bom' ? 'BOM' : ev.mode === 'undo' ? 'Undo' : 'Items';
-      if (ev.state === 'running') { ops.innerHTML = ''; bar.style.width = '0%'; setBanner('stop', ev.mode === 'bom' ? 'Making the BOM...' : ev.mode === 'undo' ? 'Deleting the items of the last run...' : 'Creating items...', 'run'); }
+      const what = ev.mode === 'bom' ? 'BOM' : ev.mode === 'undo' ? 'Undo' : ev.mode === 'rename' ? 'Rename' : 'Items';
+      if (ev.state === 'running') { ops.innerHTML = ''; bar.style.width = '0%'; setBanner('stop', ev.mode === 'bom' ? 'Making the BOM...' : ev.mode === 'undo' ? 'Deleting the items of the last run...' : ev.mode === 'rename' ? 'Renaming items...' : 'Creating items...', 'run'); }
       else if (ev.state === 'finished') { const stp = ev.stopped || '', fin = /^finished/.test(stp); setBanner(fin ? 'ok' : /stopped by you/i.test(stp) ? 'stop' : 'bad', (fin ? what + ': ' : what + ' stopped: ') + stp + (ev.warnings && ev.warnings.length ? '. Notes: ' + ev.warnings.join(' | ') : ''), fin ? 'ok' : 'bad'); }
       return;
     }
@@ -600,7 +600,7 @@ App.addTab({ id: 'templates', title: 'Templates', render(view) {
 App.addTab({ id: 'history', title: 'History', render(view) {
   const list = h('div', { class: 'list' }), logv = h('pre', { class: 'logview', style: 'display:none' });
   view.append(h('div', { class: 'card' }, h('h3', {}, 'Past runs', h('small', {}, 'each run saves a log and debug files')), h('div', { style: 'margin-bottom:8px' }, h('button', { class: 'btn small', onclick: () => App.api('/api/open_folder', {}) }, 'Open data folder')), list, logv));
-  const KINDS = { wo: 'Work order', items: 'Items', bom: 'BOM', sync: 'Sync', snapshot: 'Snapshot' };
+  const KINDS = { wo: 'Work order', items: 'Items', bom: 'BOM', sync: 'Sync', snapshot: 'Snapshot', rename: 'Rename', undo: 'Undo' };
   let filt = '', runs = [], query = '', qt;
   const chips = h('div', { class: 'toolbar', style: 'margin:4px 0 6px' });
   const search = h('input', { type: 'search', id: 'history-search', placeholder: 'Search the logs: work order, item, BOM, flavour, error...', style: 'width:100%;margin:6px 0 2px' });

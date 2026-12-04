@@ -104,9 +104,67 @@ function drawUndo() {
     h('div', { class: 'list' }, last.items.map(n => h('div', { class: 'item' }, h('div', { class: 'grow' }, n)))),
     h('div', { class: 'toolbar', style: 'margin-top:10px' }, b), b.disabled ? h('div', { class: 'why' }, App.state.browser ? 'A run is going on.' : 'Open the Pivot browser first (top right).') : '');
 }
-function draw() { if (!root) return; root.replaceChildren(drawCreate(), drawUndo(), drawEditor()); gate(); App.tidyHints(root); }
+// ---- Rename items in Pivot: by template (flavour and/or template changes) or a typed list
+const R = { how: 'tpl', from: 0, to: 0, flavour: '', newFlavour: '', list: '', pairs: [], err: '' };
+let renameT = null;
+const parseList = txt => txt.split('\n').map(l => l.split(/\s*(?:=>|->|→|\t)\s*/)).filter(x => x.length >= 2 && x[0].trim() && x[1].trim())
+  .map(x => ({ old: x[0].trim(), new: x.slice(1).join(' ').trim() })).filter(p => p.old !== p.new);
+async function renamePlan() {
+  if (R.how === 'list') { R.pairs = parseList(R.list); R.err = ''; return drawRenamePairs(); }
+  if (!T[R.from] || !R.flavour.trim()) { R.pairs = []; R.err = ''; return drawRenamePairs(); }
+  const r = await App.api('/api/items/rename_plan', { from: T[R.from].name, to: (T[R.to] || T[R.from]).name, flavour: R.flavour, new_flavour: R.newFlavour });
+  R.pairs = r.ok ? r.pairs : []; R.err = r.ok ? (r.pairs.length ? '' : 'Nothing changes: the names come out the same.') : r.error; drawRenamePairs();
+}
+let pairBox = null;
+function drawRenamePairs() {
+  if (!pairBox) return;
+  pairBox.replaceChildren(R.err ? h('div', { class: 'hint' }, R.err) : '', ...R.pairs.map(p => h('div', { class: 'item' },
+    h('div', { class: 'grow' }, p.old, h('small', {}, '→  ' + p.new)))));
+  const b = $('#items-rename'); if (b) { b.textContent = R.pairs.length ? `Rename ${R.pairs.length} in Pivot` : 'Rename in Pivot'; renameGate(); }
+}
+function renameGate() {
+  const b = $('#items-rename'); if (!b) return;
+  const why = !App.state.browser ? 'Open the Pivot browser first' : App.state.job === 'running' ? 'A job is running' : !R.pairs.length ? 'Nothing to rename yet' : '';
+  b.disabled = !!why; b.title = why; App.why(b, why);
+}
+function drawRename() {
+  const seg = h('div', { class: 'seg small' }, [['tpl', 'By template'], ['list', 'Type a list']].map(([k, l]) =>
+    h('button', { class: R.how === k ? 'on' : '', onclick: () => { R.how = k; draw(); renamePlan(); } }, l)));
+  const later = () => { clearTimeout(renameT); renameT = setTimeout(renamePlan, 350); };
+  const txt = (key, ph) => { const e = h('input', { type: 'text', value: R[key], placeholder: ph, list: 'recent-flavour', autocomplete: 'off' }); e.oninput = () => { R[key] = e.value; later(); }; return e; };
+  const sel = key => { const s = h('select', {}, T.map((x, i) => h('option', { value: i, selected: i === R[key] }, x.name))); s.onchange = () => { R[key] = +s.value; later(); }; return s; };
+  let body;
+  if (R.how === 'tpl') {
+    body = h('div', {},
+      h('div', { class: 'two' }, h('label', { class: 'field' }, h('span', {}, 'Items made with template'), sel('from')),
+        h('label', { class: 'field' }, h('span', {}, 'Flavour they have now'), txt('flavour', 'e.g. Mango'))),
+      h('div', { class: 'two' }, h('label', { class: 'field' }, h('span', {}, 'New names from template'), sel('to')),
+        h('label', { class: 'field' }, h('span', {}, 'New flavour (empty = same)'), txt('newFlavour', 'e.g. Mango Lassi'))),
+      h('div', { class: 'hint' }, 'Change the flavour, or pick another template (e.g. a copy with a new name format), or both. Items are matched by their item name.'));
+  } else {
+    const ta = h('textarea', { rows: 5, placeholder: 'One per line:  old name => new name\nLeather Bites - Mango - Frupia => Leather Bites - Mango Lassi - Frupia' }, R.list);
+    ta.oninput = () => { R.list = ta.value; later(); };
+    body = h('div', {}, ta, h('div', { class: 'hint' }, 'Old and new name separated by  =>  (or  ->  or a Tab, e.g. pasted from Excel). The old name must match exactly (capitals do not matter).'));
+  }
+  pairBox = h('div', { class: 'list', style: 'margin-top:10px' });
+  const go = async () => {
+    if (App.mode() === 'ask' && !(await App.confirm(`Rename ${R.pairs.length} item${R.pairs.length > 1 ? 's' : ''} in Pivot?`, R.pairs.map(p => `${p.old}\n   → ${p.new}`).join('\n'), 'Rename'))) return;
+    const r = await App.api('/api/items/rename', { pairs: R.pairs, auto: App.mode() === 'auto' });
+    if (!r.ok) return App.toast(r.error, 6000);
+    App.show('run');
+  };
+  const card = h('div', { class: 'card', style: 'margin-bottom:16px' }, h('h3', {}, 'Rename items', h('small', {}, 'in Pivot, by opening each item and changing its Name')),
+    seg, h('div', { style: 'margin-top:10px' }, body), pairBox,
+    h('div', { class: 'toolbar', style: 'margin-top:10px' }, h('button', { class: 'btn primary', id: 'items-rename', onclick: go }, 'Rename in Pivot'),
+      h('div', { class: 'hint' }, 'If the new name already exists the bot asks you. Ask mode also asks before each Save.')));
+  setTimeout(drawRenamePairs, 0);
+  return card;
+}
+function draw() { if (!root) return; root.replaceChildren(drawCreate(), drawUndo(), drawRename(), drawEditor()); gate(); App.tidyHints(root); }
 
 App.addTab({ id: 'items', title: 'Items', icon: 'items', after: 'calendar', onShow: () => { load(); loadLast(); }, render(view) { root = view; load(); loadLast(); } });
 App.on('job', ev => { if (ev.state === 'finished' && (ev.mode === 'items' || ev.mode === 'undo')) setTimeout(loadLast, 500); });
 App.on('state', gate); App.on('job', gate); App.on('browser', gate);
+App.on('state', renameGate); App.on('job', renameGate); App.on('browser', renameGate);
+App.on('job', ev => { if (ev.state === 'finished' && ev.mode === 'rename') { R.pairs = []; R.list = ''; R.flavour = ''; R.newFlavour = ''; draw(); } });
 })();
