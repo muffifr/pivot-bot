@@ -4,7 +4,8 @@
 [data-theme=dark]{--bg:#0d121a;--panel:#151c27;--panel2:#1a2230;--line:#273243;--text:#e5eaf2;--mute:#8b9bb2;--accent:#5b9bff;--accent-d:#4686ee;--accent-s:#1b2b47;
 --ok:#4ade80;--ok-s:#12281b;--warn:#fbbf24;--warn-s:#2d2410;--err:#f87171;--err-s:#2e1717;--side:#0a101c;--side-active:#17284a;--shadow:0 1px 2px rgba(0,0,0,.4),0 8px 22px rgba(0,0,0,.35)}
 *{box-sizing:border-box}
-html,body{height:100%}
+html,body{height:100%;overscroll-behavior:none}
+*{overscroll-behavior:none}
 body{margin:0;font:14px/1.5 "Segoe UI Variable","Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased}
 button,input,select,textarea{font:inherit;color:inherit}
 #app{display:flex;height:100vh;overflow:hidden}

@@ -1402,7 +1402,8 @@ def open_app_window(url: str) -> bool:
     exe = find_app_browser()
     if exe:
         args = [exe, f"--app={url}", f"--user-data-dir={DATA / 'ui_profile'}", "--window-size=1400,920",
-                "--no-first-run", "--no-default-browser-check", "--disable-session-crashed-bubble"]
+                "--no-first-run", "--no-default-browser-check", "--disable-session-crashed-bubble",
+                "--disable-features=ElasticOverscroll,OverscrollHistoryNavigation"]
         args += shlex.split(os.environ.get("PIVOT_BROWSER_ARGS", ""))
         try:
             subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **NOWIN)
