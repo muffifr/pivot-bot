@@ -17,6 +17,26 @@ async function waitRestart(oldVersion, msg) {
   }
   location.reload();
 }
+// Installed app (PivotBot-Setup.exe) or folder version: where it lives, and moving over from the folder version.
+function installBox(st) {
+  if (!st.installed) {
+    return st.setup_url ? h('div', { class: 'hint', style: 'margin-bottom:12px' }, 'Folder version, in ' + st.root + '.   Want a normal Windows app instead? ',
+      h('a', { href: st.setup_url, target: '_blank' }, 'Download PivotBot-Setup.exe'), '  (close this app before installing; your settings come with it).') : '';
+  }
+  const path = h('input', { type: 'text', placeholder: st.old || 'e.g. C:\\Users\\you\\Downloads\\pivot-app', value: st.old || '' });
+  const go = async () => {
+    if (!(await App.confirm('Bring over the old settings?', 'From: ' + (path.value.trim() || st.old) + '\n\nSettings, templates, calendar, history and the Pivot login are copied here (the old folder is not changed). The app restarts.', 'Bring over'))) return;
+    const r = await App.api('/api/install/bring_over', { path: path.value.trim() });
+    if (!r.ok) return App.toast(r.error, 8000);
+    waitRestart(null, 'Brought over' + (r.error_count ? ` (${r.error_count} files could not be copied)` : '') + '. Restarting...');
+  };
+  return h('div', { class: 'note', style: 'margin-bottom:12px' },
+    h('div', {}, h('b', {}, 'Installed app'), '  -  updates install here like before. Data: ' + st.data),
+    st.moved_from ? h('div', { class: 'hint' }, 'Your settings were brought over from ' + st.moved_from) : '',
+    h('details', { style: 'margin-top:6px' }, h('summary', {}, 'Bring over settings from the old Pivot Bot folder'),
+      h('div', { class: 'hint' }, 'Paste the old app folder (the one with Start Pivot Bot.vbs). Close the old app and the Pivot browser first.'),
+      h('div', { class: 'toolbar', style: 'margin-top:6px' }, path, h('button', { class: 'btn', onclick: go }, 'Bring over'))));
+}
 App.addTab({ id: 'updates', title: 'Updates', icon: 'updates', render(view) {
   const card = h('div', { class: 'card', style: 'max-width:720px' }), res = h('div', { id: 'upd-result' }), bk = h('div', {});
   view.append(card, h('div', { class: 'card', style: 'max-width:720px' }, h('h3', {}, 'Backups', h('small', {}, 'made automatically before every update')), bk));
@@ -35,6 +55,7 @@ App.addTab({ id: 'updates', title: 'Updates', icon: 'updates', render(view) {
     };
     const save = async () => { await App.api('/api/settings', { update_url: url.value.trim(), auto_check: auto.checked }); App.toast('Update link saved'); };
     card.replaceChildren(h('h3', {}, 'Updates', h('small', {}, `you have v${st.current}`)),
+      installBox(st),
       st.frozen ? h('div', { class: 'note' }, 'This is the packaged .exe build: it cannot update itself. Use the Python version, or rebuild the exe.') : '',
       h('label', { class: 'field' }, h('span', {}, 'Update link (a direct link to pivot-app.zip, or to a version.json)'), url,
         h('div', { class: 'hint' }, 'GitHub: use the release link .../releases/latest/download/pivot-app.zip. Google Drive: share the file as "Anyone with the link" and paste the share link. Only links you host yourself are used.')),

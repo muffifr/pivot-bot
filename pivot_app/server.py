@@ -35,6 +35,7 @@ from . import __version__
 from . import calendar_store as calstore
 from . import engine as E
 from . import procconfig as PC
+from . import installed as INST
 from . import updater as U
 
 APP_DIR = Path(__file__).resolve().parent
@@ -1188,7 +1189,28 @@ def _restart_later():
 
 @route("GET", "/api/update/status")
 def api_upd_status(q, body):
-    return {"current": __version__, "backups": U.list_backups(DATA), "frozen": FROZEN, "url": load_settings().get("update_url", "")}
+    url = load_settings().get("update_url", "")
+    m = re.match(r"(https://github\.com/[^/]+/[^/]+/releases/(?:latest/download|download/[^/]+))/", url or "")
+    moved = DATA / "moved_from.txt"
+    return {"current": __version__, "backups": U.list_backups(DATA), "frozen": FROZEN, "url": url,
+            "installed": INST.is_installed(), "root": str(U.ROOT), "data": str(DATA),
+            "moved_from": moved.read_text(encoding="utf-8") if moved.exists() else "",
+            "old": str(INST.old_data() or ""),
+            "setup_url": (m.group(1) + "/PivotBot-Setup.exe") if m else ""}
+
+
+@route("POST", "/api/install/bring_over")
+def api_bring_over(q, body):
+    """Installed app: copy settings, templates, calendar, history and the Pivot login from the old folder version."""
+    if not INST.is_installed():
+        return {"ok": False, "error": "This is the folder version: there is nothing to bring over."}
+    if CORE.state["job"] == "running" or CORE.state.get("browser"):
+        return {"ok": False, "error": "Close the Pivot browser (and wait for any run to finish) first."}
+    path = (body.get("path") or "").strip().strip('"')
+    r = INST.bring_over(DATA, Path(path) if path else None)
+    if r.get("ok"):
+        _restart_later()
+    return r
 
 
 @route("POST", "/api/update/check")

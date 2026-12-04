@@ -14,6 +14,8 @@ concurrency: release
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -23,6 +25,7 @@ jobs:
         run: |
           VER=$(python3 -c "import re;print(re.search(r'__version__\s*=\s*\"([^\"]+)\"',open('pivot_app/__init__.py').read()).group(1))")
           echo "tag=v$VER" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "Not main: only the installer is built and tested."; echo "skip=1" >> "$GITHUB_OUTPUT"; fi
           if gh release view "v$VER" >/dev/null 2>&1; then echo "v$VER is already released: nothing to do."; echo "skip=1" >> "$GITHUB_OUTPUT"; fi
           git log -1 --format=%b | sed '/^Co-Authored-By:/d;/^Claude-Session:/d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > notes.txt
           [ -s notes.txt ] || echo "Pivot Bot $VER" > notes.txt
@@ -43,3 +46,28 @@ jobs:
       - name: Create the release
         if: steps.v.outputs.skip != '1'
         run: gh release create "${{ steps.v.outputs.tag }}" pivot-app.zip version.json --target "$GITHUB_SHA" --title "Pivot Bot ${{ steps.v.outputs.tag }}" --notes-file notes.txt --latest
+
+  # PivotBot-Setup.exe: a normal Windows installer with its own Python and Pivot browser. Built and tested on a clean
+  # Windows machine, then added to the release (main only). Installed apps still update with pivot-app.zip.
+  installer:
+    needs: release
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build PivotBot-Setup.exe
+        run: powershell -ExecutionPolicy Bypass -File tools\installer\build.ps1
+      - name: Test it (install, bring over, start, browser, update, uninstall)
+        run: powershell -ExecutionPolicy Bypass -File tools\installer\smoke_test.ps1
+      - name: Add it to the release
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: gh release upload "${{ needs.release.outputs.tag }}" dist/PivotBot-Setup.exe --clobber
+      - name: Keep it as a test download
+        if: github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PivotBot-Setup
+          path: dist/PivotBot-Setup.exe
+          retention-days: 7

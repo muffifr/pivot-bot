@@ -246,8 +246,12 @@ def install_zip(data: bytes, data_dir: Path, sha256: str | None = None) -> dict:
         # swap in the new code
         shutil.rmtree(APP_DIR, ignore_errors=True)
         shutil.copytree(tmp / "pivot_app", APP_DIR)
+        from .installed import is_installed
+        inst = is_installed()
         for f in tmp.iterdir():
             if f.is_file():
+                if inst and f.suffix.lower() in (".vbs", ".bat"):
+                    continue                          # the installed app starts from its Start menu icon instead
                 shutil.copy2(f, ROOT / f.name)
             elif f.is_dir() and f.name != "pivot_app":
                 shutil.copytree(f, ROOT / f.name, dirs_exist_ok=True)
@@ -257,7 +261,13 @@ def install_zip(data: bytes, data_dir: Path, sha256: str | None = None) -> dict:
             r = subprocess.run([sys.executable.replace("pythonw.exe", "python.exe"), "-m", "pip", "install", "-q", "-r",
                                 str(ROOT / "requirements.txt")], capture_output=True, text=True,
                                **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}))
-            pip_note = "" if r.returncode == 0 else "Some new components could not be installed automatically (run Setup.bat)."
+            pip_note = "" if r.returncode == 0 else ("Some new components could not be installed automatically. "
+                                                     + ("Install the latest PivotBot-Setup.exe over this one." if inst
+                                                        else "Run Setup.bat."))
+            if r.returncode == 0 and inst:            # a newer Playwright may need its matching browser
+                subprocess.run([sys.executable.replace("pythonw.exe", "python.exe"), "-m", "playwright", "install",
+                                "chromium"], capture_output=True, text=True,
+                               **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}))
         return {"version": new_ver, "backup": str(bk), "note": pip_note}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
