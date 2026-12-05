@@ -714,9 +714,15 @@ def summary_text() -> str:
     return "\n".join(lines)
 
 
+def command_word(text: str) -> str:
+    """'Update.' / 'UPDATE!' / 'update' -> 'update' (phone keyboards add capitals and full stops)."""
+    words = str(text or "").strip().split()
+    return re.sub(r"[^\w]", "", words[0]).lower() if words else ""
+
+
 def answer_command(text: str) -> str:
     words = text.strip().split()
-    cmd, rest = words[0].lower(), " ".join(words[1:])
+    cmd, rest = command_word(text), " ".join(words[1:])
     st = CORE.state
     if cmd == "help":
         return ("Commands: status · today · stuck · waiting · wo <number> · find <words> · sync · auto · ask · update · restart\n"
@@ -817,10 +823,13 @@ def phone_loop():
                     text = str(m.get("message") or "").strip()
                     if m.get("id") in P.SENT_IDS or m.get("title") or not text:
                         continue                              # our own messages (they always have a title)
-                    if text.split()[0].lower() not in COMMANDS:
+                    if command_word(text) not in COMMANDS:
                         continue
                     CORE.phone_msg_id = m.get("id")
-                    reply = answer_command(text)
+                    try:
+                        reply = answer_command(text)
+                    except Exception as e:                  # never stay silent: say what went wrong
+                        reply = f"Could not do '{text[:40]}': {type(e).__name__}: {str(e)[:200]}"
                     if reply:
                         CORE.publish({"type": "log", "line": f"Phone asked: {text[:60]}"})
                         P.send(s.get("al_server"), s.get("al_topic"), reply, "reply")
