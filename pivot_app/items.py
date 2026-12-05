@@ -168,8 +168,13 @@ def _search_for(page, run, box, name):
     except Exception:
         pass
     full = re.sub(r"\s+", " ", name).strip().lower()
-    E.until(lambda: all(full in re.sub(r"\s+", " ", n).lower() for n in _names_on_screen(page)), 12)
-    E.nap(0.6)
+
+    def settled():
+        ns = [re.sub(r"\s+", " ", n).strip().lower() for n in _names_on_screen(page)]
+        # the exact item is there, or every row contains the name, or nothing matches
+        return full in ns or all(full in n for n in ns)
+    E.until(settled, 6, every=0.3)
+    E.nap(0.3)
 
 
 def find_existing(page, run, name):

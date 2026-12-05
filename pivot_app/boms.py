@@ -141,18 +141,27 @@ def _settle(page, secs=0.8):
 
 def _options_text(page):
     opts = E.options(page)
-    return opts, [E.norm(opts.nth(i).inner_text()) for i in range(opts.count())]
+    try:
+        return opts, [E.norm(t) for t in opts.all_inner_texts()]       # one round trip, not one per option
+    except Exception:
+        return opts, [E.norm(opts.nth(i).inner_text()) for i in range(opts.count())]
 
 
 def _type_in(page, field, text):
-    field.click()
+    try:
+        field.click(timeout=3000)
+    except Exception:                    # an open dropdown list can cover the box: focus it without clicking
+        try:
+            field.focus()
+        except Exception:
+            pass
     try:
         if field.is_editable(timeout=1000):
             E.type_full(field, text)
     except Exception:
         pass
-    E.until(lambda: E.options(page).count() > 0, 6)
-    E.nap(0.8)
+    E.until(lambda: E.options(page).count() > 0, 3)
+    E.nap(0.5)
 
 
 def choose_item(page, run, field, wanted: str, flavour: str, why: str):
@@ -163,17 +172,35 @@ def choose_item(page, run, field, wanted: str, flavour: str, why: str):
         return o, t, [i for i, x in enumerate(t) if comp_name(x).lower() == wanted.lower() or x.lower() == wanted.lower()]
 
     # search the FULL item name; Pivot filters on its server, so wait for the list to catch up (twice if needed)
+    found = lambda: len(exact_now()[2]) > 0
     for attempt in range(2):
         _type_in(page, field, wanted)
-        E.until(lambda: len(exact_now()[2]) > 0, 8)
         opts, texts, exact = exact_now()
+        if not exact:                     # the list may still be the one from before the search: give it a moment
+            E.until(found, 3, every=0.3)
+            opts, texts, exact = exact_now()
+        if not exact:                     # Pivot sometimes does not search after the first typing: nudge it
+            try:
+                field.press("End")
+                field.press("Space")
+                E.nap(0.2)
+                field.press("Backspace")
+            except Exception:
+                pass
+            E.until(found, 3, every=0.3)
+            opts, texts, exact = exact_now()
         if len(exact) == 1:
             opts.nth(exact[0]).click()
             E.nap(0.5)
             return texts[exact[0]]
         if exact:
             break
-        run.log(f"'{wanted}' not in the list yet (try {attempt + 1}); Pivot shows: {texts[:6]}")
+        run.log(f"'{wanted}' not in the list (try {attempt + 1}); Pivot shows: {texts[:6]}")
+        try:                              # retype only when the box did not keep the whole name
+            if E.norm(field.input_value()) == E.norm(wanted):
+                break
+        except Exception:
+            pass
     search = flavour
     while True:
         _type_in(page, field, search)
