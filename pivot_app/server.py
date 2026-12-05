@@ -796,7 +796,11 @@ def answer_command(text: str) -> str:
 def phone_loop():
     """Every 10 s: answer commands sent to the alert channel from the phone; send the daily summary once a day."""
     from . import phone_alerts as P
-    since = None
+    # where we are in the channel: a TIME, not a message id (an id ntfy no longer has made it answer "nothing new"
+    # forever). A small overlap + the ids already seen make sure no message is missed or answered twice.
+    since_ts = int(time.time()) - 30
+    seen = collections.deque(maxlen=500)
+    last_fail_note = 0.0
     upd = _phone_state().get("update")                  # restarted by the phone's "update": say how it went
     while True:
         time.sleep(10)
@@ -804,7 +808,9 @@ def phone_loop():
             s = load_settings()
             if upd:
                 if time.time() - float(upd.get("ts") or 0) < 1800:
-                    since = upd.get("since") or since        # do not read the "update" message again
+                    since_ts = int(float(upd.get("ts") or time.time()))   # do not read the "update" message again
+                    if upd.get("since"):
+                        seen.append(upd["since"])
                     if s.get("al_on"):
                         ok = __version__ == upd.get("to")
                         P.send(s.get("al_server"), s.get("al_topic"), f"Pivot Bot is back: now v{__version__}." if ok else
@@ -815,12 +821,22 @@ def phone_loop():
                 PHONE_STATE.write_text(json.dumps(state), encoding="utf-8")
                 upd = None
             if not s.get("al_on") or not P.clean_topic(s.get("al_topic")):
-                since = None
+                since_ts = int(time.time()) - 30
                 continue
             if s.get("al_cmds"):
-                msgs = P.read_since(s.get("al_server"), s.get("al_topic"), since or "30s")
+                started = int(time.time())
+                msgs = P.read_since(s.get("al_server"), s.get("al_topic"), str(max(0, since_ts - 5)))
+                if msgs is None:
+                    if time.time() - last_fail_note > 600:
+                        last_fail_note = time.time()
+                        CORE.publish({"type": "log", "line": "Phone commands: cannot read the ntfy channel right now (no internet, or ntfy is busy). Trying again every 10 s."})
+                    msgs = []
+                else:
+                    since_ts = started
                 for m in msgs:
-                    since = m.get("id") or since
+                    if m.get("id") in seen:
+                        continue
+                    seen.append(m.get("id"))
                     text = str(m.get("message") or "").strip()
                     if m.get("id") in P.SENT_IDS or m.get("title") or not text:
                         continue                              # our own messages (they always have a title)
@@ -834,8 +850,6 @@ def phone_loop():
                     if reply:
                         CORE.publish({"type": "log", "line": f"Phone asked: {text[:60]}"})
                         P.send(s.get("al_server"), s.get("al_topic"), reply, "reply")
-                if since is None:
-                    since = str(int(time.time()))
             if s.get("al_daily"):
                 hhmm = str(s.get("al_daily_time") or "18:00")
                 try:

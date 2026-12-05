@@ -87,7 +87,7 @@ def send(server: str, topic: str, text: str, kind: str = "test") -> tuple:
 
 
 def read_since(server: str, topic: str, since: str) -> list:
-    """Messages on the channel after `since` (a message id, or e.g. '60s'). [] if it cannot be reached."""
+    """Messages on the channel after `since` (a unix time, a message id, or e.g. '60s'). None if it cannot be read."""
     from . import updater as U
     topic = clean_topic(topic)
     server = (server or DEFAULT_SERVER).strip().rstrip("/")
@@ -104,13 +104,17 @@ def read_since(server: str, topic: str, since: str) -> list:
                 break
         except Exception:
             continue
+    if body is None:
+        return None
     out = []
-    for line in (body or "").splitlines():
+    for line in body.splitlines():
         try:
             m = json.loads(line)
         except ValueError:
             continue
-        if m.get("event") == "message":
+        if isinstance(m, dict) and m.get("error") and not m.get("event"):
+            return None                                   # ntfy answered with an error (e.g. too many requests)
+        if isinstance(m, dict) and m.get("event") == "message":
             out.append(m)
     return out
 
