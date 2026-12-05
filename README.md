@@ -153,6 +153,7 @@ Alerts go from this PC through the ntfy server to your phone.
   switches at once, no need to stop it. From the phone, send `auto` or `ask` (and `mode` to see which one is on).
 - Phone command `update`: installs the newest version (same as the Updates tab) and restarts the app; the phone
   gets a message before and when it is back. Not while a run, question or sync is going on.
+- Phone command `restart`: restarts the app (e.g. when it got stuck), with a message when it is back.
 - A question that is already open still needs an answer.
 
 ## Lighter (4.6.1)

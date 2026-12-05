@@ -604,7 +604,7 @@ def forget_deleted_items(deleted):
 # ----------------------------------------------------------------------------- phone: commands and daily summary
 
 PHONE_STATE = DATA / "phone_state.json"
-COMMANDS = ("help", "status", "today", "stuck", "waiting", "wo", "find", "sync", "auto", "ask", "mode", "update")
+COMMANDS = ("help", "status", "today", "stuck", "waiting", "wo", "find", "sync", "auto", "ask", "mode", "update", "restart")
 
 
 def _phone_state() -> dict:
@@ -612,6 +612,22 @@ def _phone_state() -> dict:
         return json.loads(PHONE_STATE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+
+
+def phone_restart() -> str:
+    """Phone command "restart": restart the app (closes the Pivot browser). Replies before and when it is back."""
+    from . import phone_alerts as P
+    st = CORE.state
+    if st.get("job") == "running" or st.get("pending_ask") or (st.get("sync") or {}).get("state") == "running":
+        return "Busy: a run or sync is going on. Send  restart  again when it is done (or stop the run first)."
+    s = load_settings()
+    P.send(s.get("al_server"), s.get("al_topic"), "Restarting Pivot Bot (the Pivot browser closes). I will message when it is back.", "reply")
+    state = _phone_state()
+    state["update"] = {"from": __version__, "to": __version__, "since": getattr(CORE, "phone_msg_id", None), "ts": time.time()}
+    PHONE_STATE.write_text(json.dumps(state), encoding="utf-8")
+    CORE.publish({"type": "log", "line": "Restarting (asked from the phone)..."})
+    _restart_later()
+    return ""
 
 
 def phone_update() -> str:
@@ -696,12 +712,14 @@ def answer_command(text: str) -> str:
     cmd, rest = words[0].lower(), " ".join(words[1:])
     st = CORE.state
     if cmd == "help":
-        return ("Commands: status · today · stuck · waiting · wo <number> · find <words> · sync · auto · ask · update\n"
+        return ("Commands: status · today · stuck · waiting · wo <number> · find <words> · sync · auto · ask · update · restart\n"
                 "e.g.  wo 110050   or   find mango cutting\n"
                 "auto / ask switch the run going on now (auto = no questions before saving).\n"
-                "update installs the newest version and restarts the app.")
+                "update installs the newest version and restarts the app; restart just restarts it.")
     if cmd == "update":
         return phone_update()
+    if cmd == "restart":
+        return phone_restart()
     if cmd in ("auto", "ask", "mode"):
         if cmd == "mode":
             return ("Run going on in " + ("AUTO" if st.get("auto") else "ASK") + " mode. Send  auto  or  ask  to switch."
