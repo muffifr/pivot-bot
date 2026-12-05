@@ -1504,7 +1504,7 @@ def launch(p, args):
         size = {"no_viewport": True}
         extra += ["--start-maximized"]
     ctx = p.chromium.launch_persistent_context(args.profile, headless=args.headless, slow_mo=args.slow,
-                                               channel=args.channel, args=extra, **size)
+                                               channel=args.channel, args=extra, timeout=45000, **size)
     ctx.set_default_timeout(15000)
     page = ctx.pages[0] if ctx.pages else ctx.new_page()
     return ctx, page

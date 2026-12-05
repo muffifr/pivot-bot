@@ -218,6 +218,7 @@ document.addEventListener('keydown', e => {
 App.showKeys = showKeys;
 App.loadRecent();
 App.on('job', ev => { if (ev.state === 'running') setTimeout(() => App.loadRecent(), 300); });
+App.on('error', ev => { if (ev.text) App.toast(ev.text, 9000); updateHeader(); });
 App.on('clipboard', ev => {
   if (ev.ok) App.toast(`Debug files copied (${ev.files.length}): paste them into the chat with Ctrl+V`, 7000);
   else App.toast('Could not copy the debug files: ' + ev.error + (ev.folder ? ' (they are in ' + ev.folder + ')' : ''), 8000);

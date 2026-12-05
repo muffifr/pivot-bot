@@ -13,9 +13,12 @@ import json
 import os
 import queue
 import sys
+import subprocess
 import threading
 import time
 import traceback
+from pathlib import Path
+
 
 def _std(fd, mode):
     s = sys.stdout if fd == 1 else sys.stdin
@@ -167,6 +170,45 @@ def announce():
     send(type="browser", ready=browser_alive())
 
 
+def free_profile(profile):
+    """A Pivot browser that was closed can linger a few seconds (or hang) and keep its profile locked; then a new one
+    cannot start. End only browsers that use THIS profile (never your own Chrome/Edge) and drop stale lock files."""
+    prof = str(Path(profile).resolve()) if profile else ""
+    if not prof:
+        return
+    try:
+        if os.name == "nt":
+            ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('"
+                  + prof.replace("'", "''") + "') -and $_.ProcessId -ne " + str(os.getpid())
+                  + " } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; $_.ProcessId }")
+            r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
+                               text=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
+            n = len([x for x in r.stdout.split() if x.strip().isdigit()])
+        else:
+            r = subprocess.run(["pkill", "-f", "user-data-dir=" + prof], capture_output=True, timeout=10)
+            n = 1 if r.returncode == 0 else 0
+        if n:
+            print(f"Ended {n} leftover Pivot browser process(es) that still held the profile", flush=True)
+            time.sleep(1.5)
+    except Exception as e:
+        print(f"(could not check for a leftover Pivot browser: {e})", flush=True)
+    for name in ("SingletonLock", "SingletonCookie", "SingletonSocket", "lockfile"):
+        try:
+            (Path(prof) / name).unlink()
+        except OSError:
+            pass
+
+
+def _restart_playwright():
+    try:
+        if STATE["pw"]:
+            STATE["pw"].stop()
+    except Exception:
+        pass
+    from playwright.sync_api import sync_playwright
+    STATE["pw"] = sync_playwright().start()
+
+
 @command("open_browser")
 def open_browser(msg):
     if browser_alive():
@@ -182,7 +224,21 @@ def open_browser(msg):
         return
     if STATE["pw"] is None:
         STATE["pw"] = sync_playwright().start()
-    ctx, page = E.launch(STATE["pw"], args)
+    free_profile(args.profile)                         # a closed browser may still hold the profile
+    try:
+        ctx, page = E.launch(STATE["pw"], args)
+    except Exception as e:
+        print(f"The Pivot browser did not start ({type(e).__name__}: {str(e)[:200]}). Cleaning up and trying again...", flush=True)
+        free_profile(args.profile)
+        _restart_playwright()
+        try:
+            ctx, page = E.launch(STATE["pw"], args)
+        except Exception as e2:
+            send(type="browser", ready=False)
+            send(type="error", text=f"The Pivot browser could not start: {type(e2).__name__}: {str(e2)[:200]}. "
+                 "Try again; if it keeps failing, restart Pivot Bot.")
+            print(f"The Pivot browser could not start: {e2}", flush=True)
+            return
     STATE["ctx"] = ctx
     page.goto(args.url)
     print("Browser open. Log into Pivot there if asked, then open a work order.")
