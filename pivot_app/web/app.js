@@ -262,7 +262,13 @@ function connect() {
   es.onerror = () => {
     if (!lostAt) lostAt = Date.now();
     clearInterval(tick);
-    tick = setInterval(() => { const c = $('#conn'); c.classList.remove('hidden'); c.textContent = Date.now() - lostAt > 10000 ? 'The Pivot Bot app has been closed. Start it again to continue (you can close this window).' : 'Connection to the app was lost. Reconnecting...'; }, 1000);
+    let n = 0;
+    tick = setInterval(async () => {
+      const c = $('#conn'); c.classList.remove('hidden'); c.textContent = Date.now() - lostAt > 10000 ? 'The Pivot Bot app has been closed. Start it again to continue (you can close this window).' : 'Connection to the app was lost. Reconnecting...';
+      if (++n % 2) return;
+      // restarted (update / phone "restart"): a new app answers with a new key, so this window reloads to reconnect
+      try { const p = await (await fetch('/api/ping', { cache: 'no-store' })).json(); if (p.app === 'pivot-bot' && App.pid && p.pid !== App.pid) { c.textContent = 'Pivot Bot restarted: reconnecting...'; location.reload(); } } catch (e) {}
+    }, 1000);
   };
   es.onmessage = m => {
     const ev = JSON.parse(m.data);
@@ -678,7 +684,8 @@ async function loadPlugins() {
 
 /* ---------- start ---------- */
 (async () => {
-  App.state = await App.api('/api/state'); $('#ver').textContent = 'v' + (App.state.version || '');
+  App.state = await App.api('/api/state');
+  try { App.pid = (await (await fetch('/api/ping', { cache: 'no-store' })).json()).pid; } catch (e) {} $('#ver').textContent = 'v' + (App.state.version || '');
   const s = await App.api('/api/settings'); const m = localStorage.getItem('pivot_mode') || s.default_mode || 'ask';
   const r = $(`input[name=mode][value=${m}]`); if (r) r.checked = true;
   try { App.config = await App.api('/api/config'); App.emit('config_loaded', App.config); } catch (e) {}

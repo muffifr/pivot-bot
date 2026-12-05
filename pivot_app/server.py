@@ -1689,6 +1689,14 @@ def main(argv=None):
                     CORE.shutdown()
                     os._exit(0)
 
+    if args.restart:
+        def reopen():
+            """Restarted (update, phone "restart"): the open window reloads by itself; if none comes back, open one."""
+            time.sleep(15)
+            if not CORE.seen_client and CORE.clients == 0:
+                print("No window came back after the restart: opening one", flush=True)
+                open_app_window(url)
+        threading.Thread(target=reopen, daemon=True).start()
     if auto_exit:
         threading.Thread(target=watchdog, daemon=True).start()
     if not (args.no_browser or args.restart):
