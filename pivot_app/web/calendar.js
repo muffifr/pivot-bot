@@ -91,13 +91,15 @@ function draw() {
     undated ? h('div', { class: 'hint' }, `${undated} work order(s) have no readable date and are not shown.`) : '');
   const list = selected ? (map[selected] || []) : [];
   const right = h('div', { class: 'card' }, h('h3', {}, selected ? new Date(selected + 'T00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : 'Pick a date'));
+  if (selected) right.append(h('div', { class: 'toolbar', style: 'margin-bottom:8px' },
+    h('button', { class: 'btn small primary', id: 'cal-new', title: 'Open New work order with this date filled in', onclick: () => App.newOnDate(selected) }, '+ New work order on this day')));
   if (!selected) right.append(h('div', { class: 'empty' }, svg('calendar'), 'Click a date to see its work orders.'));
   else if (!list.length) right.append(h('div', { class: 'empty' }, svg('inbox'), 'No work orders on this date.'));
   else {
     right.append(h('div', { class: 'toolbar' }, h('button', { class: 'btn small', id: 'cal-steps', onclick: () => details(list.map(x => x.doc)) }, 'Load steps for this day')));
     list.sort((a, b) => a.doc.localeCompare(b.doc)).forEach(it => right.append(h('div', { class: 'wo' },
       h('div', { class: 'wo-top' }, h('b', {}, it.doc), h('span', { style: 'display:flex;gap:6px;align-items:center' },
-        h('button', { class: 'btn small', title: 'Start a new work order like this one (same item, BOM and quantity)', onclick: () => App.fillNew(it, `Like ${it.doc}: add the date and the numbers from the new sheet`) }, 'Repeat'),
+        h('button', { class: 'btn small', title: 'Start a new work order like this one (same item, BOM and quantity)', onclick: () => { App.fillNew(it, `Like ${it.doc}: add the date and the numbers from the new sheet`); } }, 'Repeat'),
         h('button', { class: 'btn small', title: 'Show this work order in the Pivot browser', onclick: () => openWo(it.doc) }, 'Open in Pivot'),
         h('span', { class: 'chip ' + statusClass(it) }, it.status || '?'))),
       h('div', { class: 'wo-item' }, it.item || '(item not read)'),

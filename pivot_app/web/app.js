@@ -389,6 +389,13 @@ App.fillNew = (src, note) => {
   const v = $('#view-new'); if (v) { v.innerHTML = ''; renderNew(v); checkPlan(); }
   App.show('new'); App.toast(note || 'Filled in: add the date and the numbers from the new sheet', 6000);
 };
+// Calendar: a new, empty work order with the date already set
+App.newOnDate = date => {
+  UI = Object.assign(defaultUI(), { date });
+  try { localStorage.setItem('pivot_ui', JSON.stringify(UI)); } catch (e) {}
+  const v = $('#view-new'); if (v) { v.innerHTML = ''; renderNew(v); checkPlan(); }
+  App.show('new'); App.toast('Date set to ' + new Date(date + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ': fill in the rest from the sheet', 5000);
+};
 function toRaw(ui) {
   const named = ui.weights.some(r => r.name.trim());
   const hw = named
