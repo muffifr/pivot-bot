@@ -472,6 +472,13 @@ def api_browser_window(q, body):
     where = "inside" if body.get("where") == "inside" else "outside"
     save_settings({"browser_view": where})
     reopened = False
+    st = CORE.state
+    busy = st.get("job") == "running" or (st.get("sync") or {}).get("state") == "running"
+    if CORE.alive() and st.get("browser") and busy:
+        # a run uses the browser: never close it. Going "outside": show the window now (it reopens normally next time)
+        if where == "outside":
+            CORE.send({"cmd": "unpark"})
+        return {"ok": True, "window": where, "reopened": False, "later": where == "inside"}
     if CORE.alive() and CORE.state.get("browser"):
         CORE.send({"cmd": "close_browser"})
         CORE.state["browser"] = False

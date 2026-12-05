@@ -88,3 +88,46 @@ def hide_buttons(root_pid: int | None = None) -> int:
         return changed
     except Exception:
         return 0
+
+
+def show_windows(root_pid: int | None = None) -> int:
+    """Bring the bot's browser windows back on screen (maximized, with their taskbar button), straight through
+    Windows: works while a run is using the browser. Returns how many windows were shown."""
+    if os.name != "nt":
+        return 0
+    try:
+        import ctypes
+        import ctypes.wintypes as W
+        u32 = ctypes.windll.user32
+        get_long = getattr(u32, "GetWindowLongPtrW", u32.GetWindowLongW)
+        set_long = getattr(u32, "SetWindowLongPtrW", u32.SetWindowLongW)
+        get_long.restype = ctypes.c_ssize_t
+        get_long.argtypes = [W.HWND, ctypes.c_int]
+        set_long.restype = ctypes.c_ssize_t
+        set_long.argtypes = [W.HWND, ctypes.c_int, ctypes.c_ssize_t]
+        pids = _descendants(root_pid or os.getpid())
+        found = []
+
+        @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+        def each(hwnd, _):
+            pid = W.DWORD()
+            u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value in pids and u32.IsWindowVisible(hwnd) and not u32.GetWindow(hwnd, GW_OWNER):
+                buf = ctypes.create_unicode_buffer(64)
+                u32.GetClassNameW(hwnd, buf, 64)
+                if buf.value == "Chrome_WidgetWin_1":
+                    found.append(hwnd)
+            return True
+        u32.EnumWindows(each, 0)
+        for hwnd in found:
+            style = get_long(hwnd, GWL_EXSTYLE)
+            if style & WS_EX_TOOLWINDOW:                   # give the taskbar button back
+                u32.ShowWindow(hwnd, SW_HIDE)
+                set_long(hwnd, GWL_EXSTYLE, (style & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW)
+            u32.ShowWindow(hwnd, 9)                        # SW_RESTORE
+            u32.SetWindowPos(hwnd, 0, 40, 40, 1400, 900, 0x0004 | 0x0040)   # SWP_NOZORDER | SWP_SHOWWINDOW
+            u32.ShowWindow(hwnd, 3)                        # SW_MAXIMIZE
+            u32.SetForegroundWindow(hwnd)
+        return len(found)
+    except Exception:
+        return 0

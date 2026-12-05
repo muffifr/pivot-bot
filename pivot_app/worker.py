@@ -126,6 +126,19 @@ def reader():
             print(f"Mode switched to {'AUTO: the bot no longer asks before saving' if E.LIVE['auto'] else 'ASK: the bot asks before each save again'}"
                   + (f" ({msg['by']})" if msg.get("by") else ""), flush=True)
             send(type="mode", auto=E.LIVE["auto"])
+        elif c == "unpark":                            # show the browser window now, even while a run uses it
+            STATE["embedded"] = False                  # and stop hiding its taskbar button
+            n = 0
+            if os.name == "nt":
+                try:
+                    from . import win_taskbar
+                    n = win_taskbar.show_windows(os.getpid())
+                except Exception:
+                    n = 0
+            if n:
+                print(f"The Pivot browser is on screen now, in its own window ({n})", flush=True)
+            else:
+                CMDS.put({"cmd": "window", "where": "outside"})
         elif c == "stop":
             E.STOP.set()
             with ANS_CV:
