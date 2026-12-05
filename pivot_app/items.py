@@ -158,6 +158,20 @@ _TABLES_JS = """() => [...document.querySelectorAll('table')].filter(t => t.offs
 }))"""
 
 
+def _search_for(page, run, box, name):
+    """Search the Items list for the FULL name, and wait until the list shows only rows containing it (or none)."""
+    if not E.type_full(box, name, delay=10) and run:
+        run.log(f"NOTE: the Search box did not keep the whole name (it shows '{box.input_value()}')")
+    E.nap(0.8)
+    try:
+        page.wait_for_load_state("networkidle", timeout=8000)
+    except Exception:
+        pass
+    full = re.sub(r"\s+", " ", name).strip().lower()
+    E.until(lambda: all(full in re.sub(r"\s+", " ", n).lower() for n in _names_on_screen(page)), 12)
+    E.nap(0.6)
+
+
 def find_existing(page, run, name):
     """True if an item with exactly this name (any capitals) is in Pivot's Items list. None if it cannot tell."""
     box = _search_box(page)
@@ -165,16 +179,7 @@ def find_existing(page, run, name):
         run.log("NOTE: no Search box on the Items page: cannot check for duplicates")
         return None
     same = lambda n: re.sub(r"\s+", " ", n).strip().lower() == re.sub(r"\s+", " ", name).strip().lower()
-    box.fill("")
-    box.press_sequentially(name, delay=10)
-    E.nap(0.8)
-    try:
-        page.wait_for_load_state("networkidle", timeout=8000)
-    except Exception:
-        pass
-    # wait until the table only shows matching rows (or nothing)
-    E.until(lambda: all(name.split(" ")[0].lower() in n.lower() for n in _names_on_screen(page)), 10)
-    E.nap(0.6)
+    _search_for(page, run, box, name)
     hit = any(same(n) for n in _names_on_screen(page))
     box.fill("")
     E.nap(0.4)
@@ -187,8 +192,7 @@ def _pick_in(page, run, dlg, label, target):
     field.click()
     try:
         if field.is_editable(timeout=1000):  # autocomplete: filter by typing; read-only select: just use the list
-            field.fill("", timeout=3000)
-            field.press_sequentially(target, delay=15)
+            E.type_full(field, target)
     except Exception:
         pass
     E.until(lambda: E.options(page).count() > 0, 6)
@@ -285,11 +289,7 @@ def _row_of(page, name):
     """The Items list row whose Name is exactly `name` (any capitals), after searching for it. None if not there."""
     box = _search_box(page)
     if box is not None:
-        box.fill("")
-        box.press_sequentially(name, delay=10)
-        E.nap(0.8)
-        E.until(lambda: all(name.split(" ")[0].lower() in n.lower() for n in _names_on_screen(page)), 10)
-        E.nap(0.5)
+        _search_for(page, None, box, name)
     want = re.sub(r"\s+", " ", name).strip().lower()
     i = page.evaluate("""w => { for (const t of document.querySelectorAll('table')) { if (t.offsetParent === null) continue;
         const hdr = [...t.querySelectorAll('thead th')].map(h => h.innerText.trim().toLowerCase()), ni = hdr.indexOf('name');

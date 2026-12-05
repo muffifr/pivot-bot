@@ -684,13 +684,31 @@ def read_field(page, label) -> str:
         return ""
 
 
+def type_full(field, text, delay=15):
+    """Type `text` into a search/filter box and make sure ALL of it is there. Pivot redraws while you type (it searches
+    after each key), which can drop the end of the text; then set the whole value at once and check again."""
+    field.fill("")
+    field.press_sequentially(text, delay=delay)
+    for _ in range(3):
+        nap(0.3)
+        try:
+            if norm(field.input_value()) == norm(text):
+                return True
+        except Exception:
+            return False
+        field.fill(text)
+    try:
+        return norm(field.input_value()) == norm(text)
+    except Exception:
+        return False
+
+
 def pick(page, run, label, target, search=None):
     """Open a dropdown, filter by typing, click the one exact (or single) match."""
     field = page.get_by_label(label, exact=True).first
     field.click()
     try:
-        field.fill("")
-        field.press_sequentially(search or target, delay=15)
+        type_full(field, search or target)
     except Exception:
         pass   # read-only select: just use the opened list
     until(lambda: options(page).count() > 0, 6)

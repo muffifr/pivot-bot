@@ -148,8 +148,7 @@ def _type_in(page, field, text):
     field.click()
     try:
         if field.is_editable(timeout=1000):
-            field.fill("", timeout=3000)
-            field.press_sequentially(text, delay=15)
+            E.type_full(field, text)
     except Exception:
         pass
     E.until(lambda: E.options(page).count() > 0, 6)
@@ -159,13 +158,22 @@ def _type_in(page, field, text):
 def choose_item(page, run, field, wanted: str, flavour: str, why: str):
     """In an item dropdown, pick the item named `wanted` (any capitals). Not found or unclear: ask the user,
     showing what Pivot offers for the flavour. Returns the option text chosen, or None to keep the old one."""
-    _type_in(page, field, wanted)
-    opts, texts = _options_text(page)
-    exact = [i for i, t in enumerate(texts) if comp_name(t).lower() == wanted.lower() or t.lower() == wanted.lower()]
-    if len(exact) == 1:
-        opts.nth(exact[0]).click()
-        E.nap(0.5)
-        return texts[exact[0]]
+    def exact_now():
+        o, t = _options_text(page)
+        return o, t, [i for i, x in enumerate(t) if comp_name(x).lower() == wanted.lower() or x.lower() == wanted.lower()]
+
+    # search the FULL item name; Pivot filters on its server, so wait for the list to catch up (twice if needed)
+    for attempt in range(2):
+        _type_in(page, field, wanted)
+        E.until(lambda: len(exact_now()[2]) > 0, 8)
+        opts, texts, exact = exact_now()
+        if len(exact) == 1:
+            opts.nth(exact[0]).click()
+            E.nap(0.5)
+            return texts[exact[0]]
+        if exact:
+            break
+        run.log(f"'{wanted}' not in the list yet (try {attempt + 1}); Pivot shows: {texts[:6]}")
     search = flavour
     while True:
         _type_in(page, field, search)
@@ -303,7 +311,7 @@ def find_base(page, run, base):
     box = (_visible_first(page.get_by_placeholder(re.compile("search", re.I)))
            or _visible_first(page.get_by_label(re.compile(r"^\s*search", re.I))))
     box.fill("")
-    box.press_sequentially(base, delay=15)
+    E.type_full(box, base)
     _settle(page, 1.0)
     E.until(lambda: list_rows(page) and all(base.lower() in (r["code"] + " " + r["name"] + " " + r["item"]).lower()
                                             for r in list_rows(page)), 10)
@@ -369,7 +377,7 @@ def code_exists(page, code: str) -> bool:
     if box is None:
         return False
     box.fill("")
-    box.press_sequentially(code, delay=10)
+    E.type_full(box, code, delay=10)
     _settle(page, 1.0)
     E.until(lambda: all(code.lower() in (r["code"] + " " + r["name"]).lower() for r in list_rows(page)), 8)
     return any(r["code"].lower() == code.lower() for r in list_rows(page))
