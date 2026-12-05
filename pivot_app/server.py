@@ -647,6 +647,7 @@ def phone_update() -> str:
     st = CORE.state
     if st.get("job") == "running" or st.get("pending_ask") or (st.get("sync") or {}).get("state") == "running":
         return "Busy: a run or sync is going on. Send  update  again when it is done."
+    P.send(s.get("al_server"), s.get("al_topic"), f"Got it: checking for updates (you have v{__version__})...", "reply")
     try:
         r = U.check(url)
     except U.UpdateError as e:
@@ -793,12 +794,12 @@ def answer_command(text: str) -> str:
 
 
 def phone_loop():
-    """Every 20 s: answer commands sent to the alert channel from the phone; send the daily summary once a day."""
+    """Every 10 s: answer commands sent to the alert channel from the phone; send the daily summary once a day."""
     from . import phone_alerts as P
     since = None
     upd = _phone_state().get("update")                  # restarted by the phone's "update": say how it went
     while True:
-        time.sleep(20)
+        time.sleep(10)
         try:
             s = load_settings()
             if upd:

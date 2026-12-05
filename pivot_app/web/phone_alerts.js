@@ -43,7 +43,7 @@ async function draw() {
       txt('al_daily_time', '18:00', { type: 'time', style: 'max-width:140px' })),
     h('div', { class: 'field' }, h('span', {}, 'Ask from your phone'),
       sw('al_cmds', 'Answer commands I send to this channel in the ntfy app'),
-      h('div', { class: 'hint' }, 'Send e.g.  today  ·  stuck  ·  waiting  ·  status  ·  wo 110050  ·  find mango  ·  sync  ·  auto  ·  ask  ·  update  ·  restart  ·  help. auto / ask switch the run going on now; update installs the newest version; nothing can be started or stopped from the phone. Answers come within about 30 seconds while the app runs.')),
+      h('div', { class: 'hint' }, 'Send e.g.  today  ·  stuck  ·  waiting  ·  status  ·  wo 110050  ·  find mango  ·  sync  ·  auto  ·  ask  ·  update  ·  restart  ·  help. auto / ask switch the run going on now; update installs the newest version; nothing can be started or stopped from the phone. Answers come within about 15 seconds while the app runs.')),
     h('div', { class: 'two' },
       h('label', { class: 'field' }, h('span', {}, 'Materials: remind me again every (minutes)'), txt('al_every', '15', { type: 'number', min: 1 })),
       h('label', { class: 'field' }, h('span', {}, 'ntfy server (leave as is)'), txt('al_server', 'https://ntfy.sh'))),
