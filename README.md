@@ -121,6 +121,13 @@ Makes items on Pivot's Items page (`/items`, set in Settings) with **Add item**,
 5. Code = yours, Name = old name with the flavour swapped, **Active** ticked. Version, base qty, unit, routing, dates and
    **Default** are not touched. Then **Save** and **Update cost**.
 
+### Flavour item rules (BOMs tab)
+- Some flavours use another item than the usual one, e.g. Peach uses **Peach Pulp 100kg - Drum** instead of
+  "Peach Pulp - Drum", and 2 of those drums = 1 normal drum. Rule: flavour Peach, usual item `{flavour} Pulp - Drum`,
+  use instead `Peach Pulp 100kg - Drum`, qty x 2 (this one is there by default).
+- New BOM for Peach: the pulp line gets the 100kg item and twice the quantity. A BOM copied from Peach to another flavour
+  gets the usual item back and half the quantity. Each change is listed in the run's notes.
+
 ## The Pivot browser (own window, or inside the app)
 By default **Open Pivot browser** opens a normal, maximized browser window, like any program.
 Experimental: **Pivot** tab → **Try showing it here** reopens it inside the app's Pivot tab (a live picture; your clicks,

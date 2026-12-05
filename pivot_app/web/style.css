@@ -244,3 +244,4 @@ textarea.wo-note{margin-top:6px;min-height:30px;resize:vertical;font-size:13px;p
 
 /* 4.6.1: Ask/Auto switch on the run bar */
 .btn.mode-chip{font-weight:600;min-width:74px}.btn.mode-chip.auto{background:var(--accent);color:#fff;border-color:var(--accent)}
+.rule-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.rule-row input{flex:1;min-width:120px}

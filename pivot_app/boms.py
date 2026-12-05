@@ -11,7 +11,9 @@ then Save, then Update cost.
 """
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 
 from . import engine as E
 
@@ -85,6 +87,73 @@ def swap(text: str, old: str, new: str) -> str:
             return new.lower()
         return new
     return _flav_re(old).sub(rep, text or "")
+
+
+# ----------------------------------------------------------------------------- flavour item rules
+# Some flavours use a different item than the usual one, with another quantity, e.g. Peach comes in 100 kg drums:
+# "Peach Pulp 100kg - Drum" instead of "Peach Pulp - Drum", and 2 of them = 1 normal (200 kg) drum.
+DEFAULT_RULES = [{"flavour": "Peach", "normal": "{flavour} Pulp - Drum", "special": "Peach Pulp 100kg - Drum", "factor": 2}]
+
+
+def rules_file(data_dir) -> Path:
+    return Path(data_dir) / "bom_rules.json"
+
+
+def load_rules(data_dir) -> list:
+    try:
+        r = json.loads(rules_file(data_dir).read_text(encoding="utf-8"))
+        if isinstance(r, list):
+            return r
+    except (OSError, ValueError):
+        pass
+    return [dict(x) for x in DEFAULT_RULES]
+
+
+def clean_rules(rules: list) -> list:
+    out = []
+    for r in rules or []:
+        fl, normal, special = (str(r.get(k) or "").strip() for k in ("flavour", "normal", "special"))
+        if not (fl or normal or special):
+            continue
+        if not (fl and normal and special):
+            raise ValueError("Each rule needs the flavour, the usual item and the item to use instead.")
+        if "{flavour}" not in normal:
+            raise ValueError(f"The usual item must contain {{flavour}}, e.g. {{flavour}} Pulp - Drum ({normal})")
+        try:
+            f = float(str(r.get("factor") or 1).replace(",", "."))
+        except ValueError:
+            raise ValueError(f"Quantity factor must be a number ({r.get('factor')})")
+        if f <= 0:
+            raise ValueError("Quantity factor must be more than 0")
+        out.append({"flavour": fl, "normal": normal, "special": special, "factor": f})
+    return out
+
+
+def save_rules(data_dir, rules: list) -> list:
+    clean = clean_rules(rules)
+    rules_file(data_dir).write_text(json.dumps(clean, indent=2), encoding="utf-8")
+    return clean
+
+
+def map_item(name: str, old_fl: str, new_fl: str, rules: list):
+    """The new flavour's item for `name` and the quantity factor. Uses the rules both ways:
+    Strawberry Pulp - Drum -> Peach Pulp 100kg - Drum (x2), Peach Pulp 100kg - Drum -> Mango Pulp - Drum (/2)."""
+    low = lambda s: re.sub(r"\s+", " ", s or "").strip().lower()
+    generic, factor = name, 1.0
+    for r in rules or []:
+        if low(r["flavour"]) == low(old_fl) and low(r["special"]) == low(name):
+            generic, factor = r["normal"].replace("{flavour}", old_fl), factor / float(r["factor"])
+            break
+    want = swap(generic, old_fl, new_fl)
+    for r in rules or []:
+        if low(r["flavour"]) == low(new_fl) and low(r["normal"].replace("{flavour}", new_fl)) == low(want):
+            want, factor = r["special"], factor * float(r["factor"])
+            break
+    return want, factor
+
+
+def fmt_qty(x: float) -> str:
+    return str(int(x)) if float(x).is_integer() else f"{x:.4f}".rstrip("0").rstrip(".")
 
 
 def guess_flavour(bom_name: str, item: str) -> str:
@@ -477,7 +546,8 @@ def make_bom(page, args, req, auto, io=None):
         # the BOM list's Item column is clean; the form box text also holds its label "Item"
         old_item = base["item"] or strip_label(item_box.input_value() or E.norm(
             item_box.locator("xpath=ancestor::div[contains(@class,'v-input')][1]").inner_text()), "Item")
-        want_item = swap(comp_name(old_item), old_fl, new_fl)
+        rules = req.get("rules") or []
+        want_item = map_item(comp_name(old_item), old_fl, new_fl, rules)[0]
         if comp_name(old_item).lower() != want_item.lower():
             got = choose_item(page, run, item_box, want_item, new_fl, f"Production item ({comp_name(old_item)} -> {want_item})")
             run.log(f"production item: {got or 'kept ' + old_item}")
@@ -496,7 +566,7 @@ def make_bom(page, args, req, auto, io=None):
             for r in s["rows"]:
                 if not has_flavour(comp_name(r["comp"]), old_fl):
                     continue
-                want = swap(comp_name(r["comp"]), old_fl, new_fl)
+                want, factor = map_item(comp_name(r["comp"]), old_fl, new_fl, rules)
                 row = row_locator(page, s["table"], r["line"])
                 edit_button(row).click()
                 dlg = E.dialog(page)
@@ -508,9 +578,18 @@ def make_bom(page, args, req, auto, io=None):
                     E.until(lambda: not dlg.is_visible(), 5)
                     run.warnings.append(f"kept {r['comp']} ({s['header']} line {r['line']})")
                     continue
+                qty_note = ""
+                if factor != 1 and to_number(r["qty"]) is not None:
+                    new_q = fmt_qty(to_number(r["qty"]) * factor)
+                    try:
+                        dlg.get_by_label(re.compile(r"^\s*(quantity|qty)\s*$", re.I)).first.fill(new_q)
+                        qty_note = f", qty {r['qty']} -> {new_q} (rule: x{fmt_qty(factor)})"
+                        run.warnings.append(f"{comp_name(got)}: quantity {r['qty']} -> {new_q} by the {new_fl if factor > 1 else old_fl} rule")
+                    except Exception as e:
+                        run.warnings.append(f"could not set the quantity of {comp_name(got)} to {new_q}: {e}")
                 dialog_apply(page, run, dlg, want)
-                changed.append(f"{r['comp']} -> {got}")
-                run.ok(f"swap line {r['line']}", f"{r['comp']} -> {got}")
+                changed.append(f"{r['comp']} -> {got}{qty_note}")
+                run.ok(f"swap line {r['line']}", f"{r['comp']} -> {got}{qty_note}")
                 E.nap(0.5)
 
         # ---- mixing inputs: quantities, then extra inputs

@@ -35,6 +35,24 @@ async function drawItemsBox() {
   itemsBox.replaceChildren(h('label', { class: 'checks', style: 'display:flex;gap:8px;align-items:center' }, cb, h('b', {}, 'New flavour in one go: first create the items'), sel),
     h('div', { class: 'hint' }, 'Makes the template\'s items for this flavour (Items tab), then this BOM. If the items step stops, the BOM is not started.'));
 }
+// ---- flavour item rules: a flavour that uses another item (and quantity) than the usual one
+let RULES = [];
+const rulesCard = h('div', { class: 'card', style: 'max-width:760px;margin-top:16px' });
+async function drawRules() {
+  try { RULES = await App.api('/api/bom_rules'); } catch (e) { RULES = []; }
+  const rows = h('div', { class: 'rows' });
+  const drawRows = () => rows.replaceChildren(...RULES.map((r, k) => {
+    const inp = (key, ph, w) => { const e = h('input', { type: key === 'factor' ? 'number' : 'text', value: r[key] ?? '', placeholder: ph, style: w ? `max-width:${w}` : '', step: 'any', min: 0 }); e.oninput = () => r[key] = e.value; return e; };
+    return h('div', { class: 'row rule-row' }, inp('flavour', 'Flavour, e.g. Peach', '140px'), inp('normal', 'Usual item, e.g. {flavour} Pulp - Drum'),
+      inp('special', 'Use instead, e.g. Peach Pulp 100kg - Drum'), h('span', { class: 'hint' }, 'qty ×'), inp('factor', '2', '70px'),
+      h('button', { title: 'Remove', onclick: () => { RULES.splice(k, 1); drawRows(); } }, '×'));
+  }), h('button', { class: 'btn small', onclick: () => { RULES.push({ flavour: '', normal: '{flavour} Pulp - Drum', special: '', factor: 1 }); drawRows(); } }, '+ Add a rule'));
+  drawRows();
+  const save = async () => { const r = await App.api('/api/bom_rules', { rules: RULES }); if (!r.ok) return App.toast(r.error, 6000); RULES = r.rules; drawRules(); App.toast('Rules saved'); };
+  rulesCard.replaceChildren(h('h3', {}, 'Flavour item rules', h('small', {}, 'when a flavour uses another item than the usual one')), rows,
+    h('div', { class: 'hint', style: 'margin-top:8px' }, 'Example: Peach uses "Peach Pulp 100kg - Drum" instead of "{flavour} Pulp - Drum", and 2 of its drums = 1 normal drum, so qty × 2. Works both ways: a BOM copied FROM Peach gets the usual item back and the quantity ÷ 2. {flavour} = the flavour\'s name.'),
+    h('div', { class: 'toolbar', style: 'margin-top:10px' }, h('button', { class: 'btn primary', onclick: save }, 'Save rules')));
+}
 App.addTab({ id: 'boms', title: 'BOMs', icon: 'boms', after: 'items', onShow: () => { gate(); drawItemsBox(); }, render(view) {
   drawItemsBox();
   view.append(h('div', { class: 'card', style: 'max-width:760px' }, h('h3', {}, 'New BOM for another flavour', h('small', {}, 'duplicates a BOM in Pivot and edits the copy')),
@@ -42,8 +60,8 @@ App.addTab({ id: 'boms', title: 'BOMs', icon: 'boms', after: 'items', onShow: ()
     h('div', { class: 'two' }, field('New flavour', 'flavour', 'e.g. Mango', '', 'recent-flavour'), field('New BOM code (optional)', 'code', 'blank = the bot suggests one', 'Blank: made from the base code, e.g. BOM-001-A-Bites + Mango = BOM-001-M-Bites. You confirm it.', 'recent-bom_code')),
     itemsBox,
     h('div', { class: 'hint' }, 'What the bot does: it confirms the old flavour with you, swaps every item of the old flavour for the new one, asks the Mixing quantities, sets code, name and Active, saves, then Update cost. Version, base qty, unit, routing, dates and Default stay as they are.'),
-    h('div', { class: 'toolbar', style: 'margin-top:12px' }, h('button', { class: 'btn primary', id: 'bom-start', onclick: start }, 'Start'))));
-  gate(); App.tidyHints(view);
+    h('div', { class: 'toolbar', style: 'margin-top:12px' }, h('button', { class: 'btn primary', id: 'bom-start', onclick: start }, 'Start'))), rulesCard);
+  drawRules(); gate(); App.tidyHints(view);
 } });
 App.on('state', gate); App.on('job', gate); App.on('browser', gate);
 })();

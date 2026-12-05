@@ -887,6 +887,21 @@ def api_items_run(q, body):
     return {"ok": True, "items": its}
 
 
+@route("GET", "/api/bom_rules")
+def api_bom_rules(q, body):
+    from . import boms as B
+    return B.load_rules(DATA)
+
+
+@route("POST", "/api/bom_rules")
+def api_bom_rules_save(q, body):
+    from . import boms as B
+    try:
+        return {"ok": True, "rules": B.save_rules(DATA, body.get("rules") or [])}
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+
+
 @route("POST", "/api/boms/run")
 def api_boms_run(q, body):
     if CORE.state["job"] == "running":
@@ -906,6 +921,8 @@ def api_boms_run(q, body):
             return {"ok": False, "error": str(e)}
     from . import items as I
     remember(flavour=I.nice_flavour(req["flavour"]), base_bom=req["base"], bom_code=req["code"])
+    from . import boms as B
+    req["rules"] = B.load_rules(DATA)
     CORE.send({"cmd": "make_bom", "req": req, "items": items, "auto": bool(body.get("auto")), "settings": load_settings()})
     return {"ok": True}
 
