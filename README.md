@@ -151,6 +151,8 @@ Alerts go from this PC through the ntfy server to your phone.
 ## Switch Ask / Auto during a run (4.6.1)
 - Click **Ask me / Auto** in the top bar, or the **Ask ⇄ / Auto ⇄** button on the run bar, while a run goes on: the run
   switches at once, no need to stop it. From the phone, send `auto` or `ask` (and `mode` to see which one is on).
+- Phone command `update`: installs the newest version (same as the Updates tab) and restarts the app; the phone
+  gets a message before and when it is back. Not while a run, question or sync is going on.
 - A question that is already open still needs an answer.
 
 ## Lighter (4.6.1)

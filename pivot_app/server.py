@@ -604,7 +604,49 @@ def forget_deleted_items(deleted):
 # ----------------------------------------------------------------------------- phone: commands and daily summary
 
 PHONE_STATE = DATA / "phone_state.json"
-COMMANDS = ("help", "status", "today", "stuck", "waiting", "wo", "find", "sync", "auto", "ask", "mode")
+COMMANDS = ("help", "status", "today", "stuck", "waiting", "wo", "find", "sync", "auto", "ask", "mode", "update")
+
+
+def _phone_state() -> dict:
+    try:
+        return json.loads(PHONE_STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def phone_update() -> str:
+    """Phone command "update": install the newest version and restart. Replies before the restart itself."""
+    from . import phone_alerts as P
+    s = load_settings()
+    url = s.get("update_url")
+    if not url:
+        return "No update link is set in the app (Updates tab)."
+    st = CORE.state
+    if st.get("job") == "running" or st.get("pending_ask") or (st.get("sync") or {}).get("state") == "running":
+        return "Busy: a run or sync is going on. Send  update  again when it is done."
+    try:
+        r = U.check(url)
+    except U.UpdateError as e:
+        return f"Could not check for updates: {e}"
+    if not r.get("available"):
+        return f"Already up to date (v{__version__})."
+    P.send(s.get("al_server"), s.get("al_topic"), f"Updating v{__version__} -> v{r['latest']}"
+           + (f"\n{str(r.get('notes') or '')[:300]}" if r.get("notes") else "")
+           + "\nThe app restarts; I will message when it is back.", "reply")
+    state = _phone_state()
+    state["update"] = {"from": __version__, "to": r["latest"], "since": getattr(CORE, "phone_msg_id", None), "ts": time.time()}
+    PHONE_STATE.write_text(json.dumps(state), encoding="utf-8")
+    try:
+        data = r.get("_zip") or U.fetch(r["zip_url"])
+    except U.UpdateError as e:
+        data, err = None, str(e)
+    res = _install(data, r.get("sha256")) if data else {"ok": False, "error": err}
+    if not res.get("ok"):
+        state.pop("update", None)
+        PHONE_STATE.write_text(json.dumps(state), encoding="utf-8")
+        return "Update failed: " + str(res.get("error"))
+    CORE.publish({"type": "log", "line": f"Updating to v{r['latest']} (asked from the phone). Restarting..."})
+    return ""
 
 
 def switch_mode(auto: bool, by: str = "") -> str:
@@ -654,9 +696,12 @@ def answer_command(text: str) -> str:
     cmd, rest = words[0].lower(), " ".join(words[1:])
     st = CORE.state
     if cmd == "help":
-        return ("Commands: status · today · stuck · waiting · wo <number> · find <words> · sync · auto · ask\n"
+        return ("Commands: status · today · stuck · waiting · wo <number> · find <words> · sync · auto · ask · update\n"
                 "e.g.  wo 110050   or   find mango cutting\n"
-                "auto / ask switch the run going on now (auto = no questions before saving).")
+                "auto / ask switch the run going on now (auto = no questions before saving).\n"
+                "update installs the newest version and restarts the app.")
+    if cmd == "update":
+        return phone_update()
     if cmd in ("auto", "ask", "mode"):
         if cmd == "mode":
             return ("Run going on in " + ("AUTO" if st.get("auto") else "ASK") + " mode. Send  auto  or  ask  to switch."
@@ -720,10 +765,23 @@ def phone_loop():
     """Every 20 s: answer commands sent to the alert channel from the phone; send the daily summary once a day."""
     from . import phone_alerts as P
     since = None
+    upd = _phone_state().get("update")                  # restarted by the phone's "update": say how it went
     while True:
         time.sleep(20)
         try:
             s = load_settings()
+            if upd:
+                if time.time() - float(upd.get("ts") or 0) < 1800:
+                    since = upd.get("since") or since        # do not read the "update" message again
+                    if s.get("al_on"):
+                        ok = __version__ == upd.get("to")
+                        P.send(s.get("al_server"), s.get("al_topic"), f"Pivot Bot is back: now v{__version__}." if ok else
+                               f"Pivot Bot is back but still v{__version__} (the update to v{upd.get('to')} did not take). "
+                               "Check the Updates tab on the PC.", "reply")
+                state = _phone_state()
+                state.pop("update", None)
+                PHONE_STATE.write_text(json.dumps(state), encoding="utf-8")
+                upd = None
             if not s.get("al_on") or not P.clean_topic(s.get("al_topic")):
                 since = None
                 continue
@@ -736,6 +794,7 @@ def phone_loop():
                         continue                              # our own messages (they always have a title)
                     if text.split()[0].lower() not in COMMANDS:
                         continue
+                    CORE.phone_msg_id = m.get("id")
                     reply = answer_command(text)
                     if reply:
                         CORE.publish({"type": "log", "line": f"Phone asked: {text[:60]}"})
