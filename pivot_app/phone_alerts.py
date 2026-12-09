@@ -45,8 +45,31 @@ def clean_topic(t: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "", str(t or ""))[:64]
 
 
-def send(server: str, topic: str, text: str, kind: str = "test") -> tuple:
-    """-> (ok, message). Blocking; call it from a thread."""
+# alerts that could not be sent (connection cut): sent later, oldest first, marked with the time they were meant for
+OUTBOX = []
+OUTBOX_MAX, OUTBOX_HOURS = 30, 6
+
+
+def flush_outbox() -> int:
+    """Try the kept alerts again. Stops at the first one that still fails. -> how many were sent."""
+    sent = 0
+    while OUTBOX:
+        m = OUTBOX[0]
+        if time.time() - m["ts"] > OUTBOX_HOURS * 3600:        # too old to be useful
+            OUTBOX.pop(0)
+            continue
+        ok, _ = send(m["server"], m["topic"], f"(delayed: from {time.strftime('%H:%M', time.localtime(m['ts']))}) "
+                     + m["text"], m["kind"], keep=False)
+        if not ok:
+            break
+        OUTBOX.pop(0)
+        sent += 1
+    return sent
+
+
+def send(server: str, topic: str, text: str, kind: str = "test", keep: bool = True) -> tuple:
+    """-> (ok, message). Blocking; call it from a thread. If the connection fails, the alert is kept and sent later
+    (flush_outbox), except test messages."""
     from . import updater as U
     topic = clean_topic(topic)
     if len(topic) < 5:
@@ -75,7 +98,12 @@ def send(server: str, topic: str, text: str, kind: str = "test") -> tuple:
         time.sleep(2)
     if body is None:
         seen = list(dict.fromkeys(errors))
-        return False, f"Could not reach {server} (tried {len(errors)} times). " + " | ".join(seen[:4])
+        kept = ""
+        if keep and kind != "test":
+            OUTBOX.append({"server": server, "topic": topic, "text": text, "kind": kind, "ts": time.time()})
+            del OUTBOX[:-OUTBOX_MAX]
+            kept = " Kept: it is sent as soon as the connection works again."
+        return False, f"Could not reach {server} (tried {len(errors)} times).{kept} " + " | ".join(seen[:4])
     try:
         mid = json.loads(body).get("id")
         if mid:

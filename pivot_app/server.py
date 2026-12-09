@@ -858,6 +858,7 @@ def phone_loop():
     since_ts = int(time.time()) - 30
     seen = collections.deque(maxlen=500)
     last_fail_note = 0.0
+    last_flush = 0.0
     upd = _phone_state().get("update")                  # restarted by the phone's "update": say how it went
     while True:
         time.sleep(10)
@@ -880,6 +881,11 @@ def phone_loop():
             if not s.get("al_on") or not P.clean_topic(s.get("al_topic")):
                 since_ts = int(time.time()) - 30
                 continue
+            if P.OUTBOX and time.time() - last_flush > 60:      # alerts that could not be sent: try again
+                last_flush = time.time()
+                n = P.flush_outbox()
+                if n:
+                    CORE.publish({"type": "log", "line": f"Phone: the connection is back, sent {n} delayed alert(s)"})
             if s.get("al_cmds"):
                 started = int(time.time())
                 msgs = P.read_since(s.get("al_server"), s.get("al_topic"), str(max(0, since_ts - 5)))
