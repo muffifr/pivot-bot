@@ -1398,8 +1398,32 @@ def ask_missing(run, op):
             note = f"\n'{a}' was not understood: {e}"
 
 
+def cannot_skip(page, run, op, card, hdr, outs_by_key, prev):
+    """The plan skips this step but Pivot shows no Skip button for it (e.g. Drying (Mesh) is not optional in this work
+    order). Difference 'No': enter the same output as Dehydration. Otherwise ask for the number.
+    -> 'run' (op now has a value), 'manual' (you did it yourself) or 'q'."""
+    src = op.get("source", "")
+    dehy = outs_by_key.get("dehydration") or prev
+    if "difference is 'no'" in src.lower() and dehy and all(a is not None for _, a in dehy):
+        total = sum(a for _, a in dehy)
+        op.update(action="run", value=total, by_item=None,
+                  source=f"cannot be skipped in Pivot; Difference is 'No': same output as Dehydration ({fmt(total)})")
+        run.log(f"{op['code']} {op['name']} cannot be skipped in this work order: Difference is 'No', so it gets the same "
+                f"output as Dehydration: {fmt(total)}")
+        run.warnings.append(f"{op['name']} could not be skipped: entered {fmt(total)} (same as Dehydration)")
+        return "run"
+    op.update(action="nodata", source=f"Pivot does not let it be skipped in this work order ({src})")
+    a = ask_missing(run, op)
+    if a == "skip":
+        run.manual(page, f"noskip_{op['key']}", f"Pivot has no Skip button for {op['name']} here. Do this step yourself "
+                   f"in Pivot (or skip it there if you can), then continue.")
+        return "manual"
+    return a
+
+
 def operations(page, run, plan):
     prev = None
+    outs_by_key = {}
     check_page_processes(page, run, plan)
     for op in plan["ops"]:
         hdr, card = op_card(page, op)
@@ -1413,6 +1437,7 @@ def operations(page, run, plan):
             run.results.append((op["code"], op["name"], "ALREADY DONE", "", "", fmt_outs(outs)))
             if outs:
                 prev = outs
+                outs_by_key[op["key"]] = outs
             continue
         if st == "skipped":
             run.results.append((op["code"], op["name"], "ALREADY SKIPPED", "", "", ""))
@@ -1426,6 +1451,19 @@ def operations(page, run, plan):
             if a == "skip":
                 op["action"] = "skip"
         if op["action"] == "skip":
+            skip_b = card.get_by_role("button", name=re.compile(r"^\s*Skip\s*$", re.I)).first
+            setup_b = card.get_by_role("button", name=re.compile(r"^\s*Start setup\s*$", re.I)).first
+            until(lambda: (ensure_open(hdr) or True) and (skip_b.is_visible() or setup_b.is_visible()), 30, 0.5)
+            if not skip_b.is_visible():               # Pivot does not allow skipping this step here
+                a = cannot_skip(page, run, op, card, hdr, outs_by_key, prev)
+                if a == "q":
+                    run.stopped = f"you stopped at {op['code']} {op['name']} (Pivot does not let it be skipped)"
+                    run.log("STOP: " + run.stopped)
+                    return
+                if a == "manual":
+                    run.results.append((op["code"], op["name"], "DONE BY YOU", "", "", ""))
+                    continue
+        if op["action"] == "skip":
             click_btn_in(card, "Skip", hdr)
             confirm_dialog(page, run, f"skip_{op['key']}", wait=4)
             if not until(lambda: op_state(hdr) != "pending", 10):
@@ -1436,6 +1474,7 @@ def operations(page, run, plan):
         res = run_operation(page, run, op, prev)
         if res:
             prev = res
+            outs_by_key[op["key"]] = res
 
 
 def report(run, plan, extra=""):

@@ -32,6 +32,8 @@ Start. The bot works in its own Chromium window. Everything runs on your compute
 - A step with no number (not on the sheet, e.g. Cutting) no longer stops the run: the bot asks you to type it
   (`120`, or `Strawberry Pulp=400, Apple Pulp=90` for several outputs), or you skip the step or stop. In Auto mode it
   asks too (and the phone gets the "needs you" alert). The Plan shows these steps as ASKS YOU.
+- A step the plan skips but Pivot does not let you skip in that work order (no Skip button, e.g. Drying (Mesh)):
+  with Difference 'No' it gets the same output as Dehydration; otherwise the bot asks you for the number.
 - Numbers you did fill in the form are used for the steps that are not done yet, so clear the form when resuming a
   different work order.
 
