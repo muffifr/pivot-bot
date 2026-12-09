@@ -155,9 +155,10 @@ const Sound = {
   clip: null, playingUntil: 0,
   async loadClip() {                                    // the materials sound (pivot_app/web/sounds/materials.mp3)
     if (this.clip || !this.ctx) return this.clip;
-    try { const r = await fetch('/static/sounds/materials.mp3'); this.clip = await this.ctx.decodeAudioData(await r.arrayBuffer()); } catch (e) { this.clip = null; }
+    try { const r = await fetch('/sound?v=' + Date.now(), { cache: 'no-store' }); this.clip = await this.ctx.decodeAudioData(await r.arrayBuffer()); } catch (e) { this.clip = null; }
     return this.clip;
   },
+  reload() { this.clip = null; this.playingUntil = 0; },
   async play() {
     this.unlock(); const c = this.ctx; if (!c) return;
     if (c.currentTime < this.playingUntil) return;      // still playing: do not stack them
@@ -178,6 +179,7 @@ const Sound = {
   },
   draw() { const b = $('#btn-sound'); if (b) { b.textContent = this.on ? '🔔' : '🔕'; b.classList.toggle('off', !this.on); b.title = this.on ? 'Sound on for materials checks (click to turn off)' : 'Sound off (click to turn on)'; } },
 };
+
 App.sound = Sound;
 document.addEventListener('pointerdown', () => Sound.unlock(), { once: true });   // browsers allow sound only after a click
 (async () => { try { const s = await App.api('/api/settings'); Sound.on = s.sound_alerts !== false; } catch (e) {} Sound.draw(); })();
@@ -660,7 +662,25 @@ App.addTab({ id: 'settings', title: 'Settings', render(view) {
     const ch = h('select', {}, [['', 'Built-in Chromium (default)'], ['chrome', 'Installed Google Chrome'], ['msedge', 'Installed Microsoft Edge']].map(([v, l]) => h('option', { value: v, selected: s.channel === v }, l))); ch.onchange = () => s.channel = ch.value;
     const dm = h('select', {}, [['ask', 'Ask me'], ['auto', 'Auto']].map(([v, l]) => h('option', { value: v, selected: s.default_mode === v }, l))); dm.onchange = () => s.default_mode = dm.value;
     const hl = h('input', { type: 'checkbox', checked: !!s.headless }); hl.onchange = () => s.headless = hl.checked;
-    cards.general.replaceChildren(h('h3', {}, 'General'),
+    // the alert sound (materials): your own file, kept in pivot_data so updates never replace it
+    const sndName = h('span', { class: 'hint' }, '...');
+    const sndFile = h('input', { type: 'file', accept: 'audio/*,.mp3,.wav,.ogg,.m4a,.aac,.opus', style: 'display:none' });
+    const sndInfo = async () => { const r = await App.api('/api/sound'); sndName.textContent = r.custom ? 'Yours: ' + r.name : 'The default sound'; };
+    sndFile.onchange = async () => {
+      const f = sndFile.files[0]; sndFile.value = ''; if (!f) return;
+      const buf = await f.arrayBuffer();
+      try { App.sound.unlock(); await App.sound.ctx.decodeAudioData(buf.slice(0)); } catch (e) { return App.toast('This file cannot be played here: pick an mp3, wav, ogg or m4a.', 7000); }
+      const b64 = await new Promise((ok, bad) => { const rd = new FileReader(); rd.onload = () => ok(String(rd.result).split(',')[1] || ''); rd.onerror = () => bad(rd.error); rd.readAsDataURL(f); });
+      const r = await App.api('/api/sound', { b64, name: f.name }); if (!r.ok) return App.toast(r.error, 7000);
+      App.sound.reload(); sndInfo(); App.toast('Sound saved: ' + f.name); App.sound.play();
+    };
+    sndInfo();
+    const soundField = h('div', { class: 'field' }, h('span', {}, 'Alert sound (materials requests)'),
+      h('div', { class: 'toolbar' }, h('button', { class: 'btn small', onclick: () => { App.sound.reload(); App.sound.play(); } }, '▶ Play'),
+        h('button', { class: 'btn small', onclick: () => sndFile.click() }, 'Choose sound...'),
+        h('button', { class: 'btn small', onclick: async () => { await App.api('/api/sound/reset', {}); App.sound.reload(); sndInfo(); App.toast('Back to the default sound'); } }, 'Use the default'), sndName, sndFile),
+      h('div', { class: 'hint' }, 'Your file is kept with your data: updates do not replace it.'));
+    cards.general.replaceChildren(h('h3', {}, 'General'), soundField,
       h('label', { class: 'field' }, h('span', {}, 'Mode when the app starts'), dm),
       h('label', { class: 'field' }, h('span', {}, 'Browser'), ch),
       f('Close the Pivot browser when idle for (minutes, 0 = never)', 'idle_close_min', { type: 'number', min: 0 },

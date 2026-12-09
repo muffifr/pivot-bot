@@ -422,6 +422,61 @@ def ping_payload():
     return {"app": "pivot-bot", "version": __version__, "pid": os.getpid()}
 
 
+# ----------------------------------------------------------------------------- alert sound (your own, kept by updates)
+
+SOUND_EXTS = (".mp3", ".wav", ".ogg", ".m4a", ".aac", ".opus", ".webm", ".flac")
+
+
+def custom_sound():
+    for f in sorted(DATA.glob("alert_sound.*")):
+        if f.suffix.lower() in SOUND_EXTS:
+            return f
+    return None
+
+
+@route("GET", "/api/sound")
+def api_sound_info(q, body):
+    f = custom_sound()
+    try:
+        name = json.loads((DATA / "alert_sound.json").read_text(encoding="utf-8")).get("name") if f else ""
+    except (OSError, ValueError):
+        name = f.name if f else ""
+    return {"custom": bool(f), "name": name or ""}
+
+
+@route("POST", "/api/sound")
+def api_sound_save(q, body):
+    import base64
+    name = str(body.get("name") or "sound.mp3")
+    ext = Path(name).suffix.lower()
+    if ext not in SOUND_EXTS:
+        return {"ok": False, "error": "Use an audio file: " + ", ".join(SOUND_EXTS)}
+    try:
+        data = base64.b64decode(body.get("b64") or "")
+    except ValueError:
+        return {"ok": False, "error": "The file could not be read."}
+    if not data or len(data) > 8 * 1024 * 1024:
+        return {"ok": False, "error": "The file is empty or bigger than 8 MB."}
+    for f in DATA.glob("alert_sound.*"):
+        try:
+            f.unlink()
+        except OSError:
+            pass
+    (DATA / f"alert_sound{ext}").write_bytes(data)
+    (DATA / "alert_sound.json").write_text(json.dumps({"name": name}), encoding="utf-8")
+    return {"ok": True, "name": name}
+
+
+@route("POST", "/api/sound/reset")
+def api_sound_reset(q, body):
+    for f in DATA.glob("alert_sound.*"):
+        try:
+            f.unlink()
+        except OSError:
+            pass
+    return {"ok": True}
+
+
 @route("GET", "/api/state")
 def api_state(q, body):
     return {**CORE.state, "version": __version__, "data_dir": str(DATA), "clients": CORE.clients}
@@ -1556,6 +1611,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._static(PLUGINS, rel)
         if u.path == "/api/ping":
             return self._send(200, ping_payload())
+        if method == "GET" and u.path == "/sound":                # the alert sound: yours if you chose one
+            f = custom_sound()
+            if f:
+                return self._send(200, f.read_bytes(), mimetypes.guess_type(str(f))[0] or "audio/mpeg")
+            return self._static(WEB, "sounds/materials.mp3")
         if not u.path.startswith("/api/"):
             return self._send(404, {"error": "not found"})
         if (self.headers.get("X-Token") or (q.get("token") or [""])[0]) != TOKEN:
