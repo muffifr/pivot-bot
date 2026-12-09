@@ -158,12 +158,14 @@ const Sound = {
     try { const r = await fetch('/sound?v=' + Date.now(), { cache: 'no-store' }); this.clip = await this.ctx.decodeAudioData(await r.arrayBuffer()); } catch (e) { this.clip = null; }
     return this.clip;
   },
-  reload() { this.clip = null; this.playingUntil = 0; },
+  cur: null,
+  stop() { try { if (this.cur) this.cur.stop(); } catch (e) {} this.cur = null; this.playingUntil = 0; },   // silence it now
+  reload() { this.stop(); this.clip = null; },
   async play() {
     this.unlock(); const c = this.ctx; if (!c) return;
     if (c.currentTime < this.playingUntil) return;      // still playing: do not stack them
     const clip = await this.loadClip();
-    if (clip) { const src = c.createBufferSource(); src.buffer = clip; src.connect(c.destination); src.start(); this.playingUntil = c.currentTime + clip.duration; return; }
+    if (clip) { const src = c.createBufferSource(); src.buffer = clip; src.connect(c.destination); src.start(); this.cur = src; src.onended = () => { if (this.cur === src) this.cur = null; }; this.playingUntil = c.currentTime + clip.duration; return; }
     this.beep();
   },
   beep() {                                              // fallback if the sound file cannot be loaded
@@ -184,11 +186,12 @@ App.sound = Sound;
 document.addEventListener('pointerdown', () => Sound.unlock(), { once: true });   // browsers allow sound only after a click
 (async () => { try { const s = await App.api('/api/settings'); Sound.on = s.sound_alerts !== false; } catch (e) {} Sound.draw(); })();
 $('#btn-sound').onclick = async () => {
-  Sound.on = !Sound.on; Sound.draw(); if (Sound.on) Sound.play();
+  Sound.on = !Sound.on; Sound.draw(); if (Sound.on) Sound.play(); else Sound.stop();
   await App.api('/api/settings', { sound_alerts: Sound.on }); App.toast(Sound.on ? 'Sound on: plays on every materials check' : 'Sound off');
 };
+App.on('job', ev => { if (ev.state !== 'running') Sound.stop(); });   // the run ended: no more alarm
 App.on('alert', ev => {
-  if (ev.kind === 'materials_ok') { App.toast('Materials approved: the bot goes on', 5000); return; }
+  if (ev.kind === 'materials_ok') { Sound.stop(); App.toast('Materials approved: the bot goes on', 5000); return; }
   if (ev.kind && ev.kind !== 'materials') return;
   if (!Sound.on || (ev.at && Date.now() / 1000 - ev.at > 15)) return;   // old events replayed on reconnect: stay quiet
   Sound.play();
@@ -513,7 +516,9 @@ function gate() {
   const ok = App.plan && App.plan.ok && App.state.browser && App.state.job !== 'running';
   const why = App.state.job === 'running' ? 'A run is going on: wait for it to finish.' : !(App.plan && App.plan.ok) ? 'Fill in the form: the Plan says what is missing (red box).'
     : !App.state.browser ? 'Open the Pivot browser first (top right: "Pivot closed").' : '';
-  const a = $('#btn-start'), b = $('#btn-resume'); if (a) { a.disabled = !ok; b.disabled = !ok; a.title = why; App.why(a, why); }
+  const a = $('#btn-start'), b = $('#btn-resume'); if (a) { a.disabled = !ok; a.title = why; App.why(a, why); }
+  // Resume does not need the form: the work order is already in Pivot (missing step numbers are asked for)
+  if (b) { const okR = App.state.browser && App.state.job !== 'running'; b.disabled = !okR; b.title = okR ? 'Open the work order in Pivot first; the bot goes on from the first step that is not done' : why; }
 }
 async function checkPlan() {
   const box = $('#plan-box'); if (!box) return;
@@ -522,7 +527,7 @@ async function checkPlan() {
   const p = r.plan;
   box.append(h('div', { class: 'kv' }, h('b', {}, 'Item'), p.item, h('b', {}, 'BOM'), p.bom || 'you choose from Pivot\'s list (Auto: Pivot default)', h('b', {}, 'Date'), p.date, h('b', {}, 'Drums entered'), p.drums ? String(p.drums) : 'unknown (no weights)', h('b', {}, 'Quantity'), p.qty || p.qty_note));
   const rows = p.ops.map(o => h('tr', {}, h('td', {}, o.code), h('td', {}, o.name),
-    h('td', {}, h('span', { class: 'chip ' + o.action }, o.action === 'nodata' ? 'STOP' : o.action.toUpperCase())),
+    h('td', {}, h('span', { class: 'chip ' + o.action }, o.action === 'nodata' ? 'ASKS YOU' : o.action.toUpperCase())),
     h('td', {}, o.output || '', h('div', { class: 'src' }, o.action === 'run' ? (o.machine ? 'machine ' + o.machine + ' - ' : 'auto machine - ') + o.source : o.source)))); 
   box.append(h('table', { class: 'plan' }, h('thead', {}, h('tr', {}, ['', 'Step', '', 'Output'].map(x => h('th', {}, x)))), h('tbody', {}, rows)));
   p.notes.forEach(n => box.append(h('div', { class: 'note' }, n)));
@@ -531,10 +536,13 @@ async function checkPlan() {
   App.lastPlan = p; App.emit('plan', p); gate();
 }
 async function go(mode) {
-  const r = await App.api('/api/plan', { data: toRaw(UI) });
+  const r = await App.api('/api/plan', { data: toRaw(UI), mode });
   if (!r.ok) return App.toast(r.error, 6000);
+  const need = r.plan.ops.filter(o => o.action === 'nodata').map(o => o.name);
+  const body = mode === 'new' ? `${r.plan.item}   -   BOM: ${r.plan.bom || 'you choose'}   -   ${r.plan.date}\nQuantity: ${r.plan.qty || r.plan.qty_note}`
+    : 'The work order open in Pivot: the bot goes on from the first step that is not done yet.';
   if (App.mode() === 'ask' && !(await App.confirm(mode === 'new' ? 'Start a new work order?' : 'Resume the open work order?',
-    `${r.plan.item}   -   BOM: ${r.plan.bom || 'you choose'}   -   ${r.plan.date}\nQuantity: ${r.plan.qty || r.plan.qty_note}\n\nThe bot will work in the Pivot browser window.`, mode === 'new' ? 'Start' : 'Resume'))) return;
+    body + (need.length ? `\n\nNo number yet for: ${need.join(', ')}. When the bot gets there it asks you.` : '') + '\n\nThe bot will work in the Pivot browser window.', mode === 'new' ? 'Start' : 'Resume'))) return;
   const res = await App.api('/api/run', { mode, auto: App.mode() === 'auto', data: toRaw(UI) });
   if (res.ok === false) return App.toast(res.error, 6000);
   App.show('run');

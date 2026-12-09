@@ -149,7 +149,7 @@ def plan_summary(plan: dict) -> dict:
         ops.append({"key": o["key"], "code": o["code"], "name": o["name"], "action": o["action"], "output": out,
                     "source": o["source"], "machine": o.get("machine") or "",
                     "bom_rule_pending": bool(o.get("bom_rule_pending"))})
-    return {"item": plan["item"], "bom": plan["bom"], "date": plan["date"].strftime("%d %b %Y"),
+    return {"item": plan["item"], "bom": plan["bom"], "date": plan["date"].strftime("%d %b %Y") if plan["date"] else "",
             "qty": E.fmt(plan["qty"]) if plan["qty"] else "", "qty_note": plan["qty_note"],
             "drums": plan["drums"], "ops": ops, "notes": plan["notes"],
             "warnings": plan["warnings"]}
@@ -486,6 +486,8 @@ def api_state(q, body):
 def api_plan(q, body):
     try:
         data = normalize_data(body["data"])
+        if body.get("mode") == "resume":
+            data["_resume"] = True
         return {"ok": True, "plan": plan_summary(E.build_plan(data)), "data": data}
     except (E.DataError, KeyError) as e:
         return {"ok": False, "error": str(e)}
@@ -1000,10 +1002,13 @@ def api_run(q, body):
         return {"ok": False, "error": "a job is already running"}
     try:
         data = normalize_data(body["data"])
+        if body.get("mode") == "resume":
+            data["_resume"] = True
         E.build_plan(data)
     except (E.DataError, KeyError) as e:
         return {"ok": False, "error": str(e)}
-    remember(item=data.get("production_item"), wo_bom=data.get("bom"))
+    if data.get("production_item"):
+        remember(item=data.get("production_item"), wo_bom=data.get("bom"))
     CORE.send({"cmd": "run", "mode": body.get("mode", "new"), "auto": bool(body.get("auto")), "data": data,
                "settings": load_settings(), "config": {"processes": [{k: p[k] for k in ("name", "optional", "machine")} for p in E.PROCESSES],
                                                        "rules": {k: dict(v) for k, v in E.RULES_CFG.items()}}})

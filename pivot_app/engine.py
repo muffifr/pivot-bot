@@ -159,11 +159,12 @@ def qty_note(qty, drums, bom):
 def build_plan(d: dict) -> dict:
     """Apply the sheet rules. Returns {'header':..., 'ops':[...], 'notes':[...], 'warnings':[...]}"""
     notes, warnings = [], []
+    resume = bool(d.get("_resume"))                  # resume: the work order is already in Pivot
     item = str(d.get("production_item", "")).strip()
     bom = str(d.get("bom") or "").strip()
-    if not item:
+    if not item and not resume:
         raise DataError("Production item is required (the BOM line may stay blank)")
-    date = parse_date(d.get("date", ""))
+    date = parse_date(d.get("date", "")) if (d.get("date") or not resume) else None
     qty = d.get("quantity")
     qty = D(qty, "quantity") if qty not in (None, "", "keep") else None
 
@@ -307,9 +308,10 @@ def build_plan(d: dict) -> dict:
 
 def show_plan(plan: dict):
     print("\n================ PLAN ================")
-    print(f"Production item : {plan['item']}")
+    print(f"Production item : {plan['item'] or '(the work order open in Pivot)'}")
     print(f"BOM             : {plan['bom'] or 'not given: you pick from a numbered list if Pivot has several (auto mode asks too)'}")
-    print(f"Document date   : {plan['date'].strftime('%d %b %Y')}   (typed into the form as {plan['date'].isoformat()})")
+    if plan["date"]:
+        print(f"Document date   : {plan['date'].strftime('%d %b %Y')}   (typed into the form as {plan['date'].isoformat()})")
     print(f"Planned qty     : {fmt(plan['qty']) if plan['qty'] else plan['qty_note']}")
     print(f"Locations       : {LOCATION} (receipt and floor)")
     print("Operations:")
@@ -1349,6 +1351,39 @@ def check_page_processes(page, run, plan):
         run.log("WARNING: " + run.warnings[-1])
 
 
+def ask_missing(run, op):
+    """A step has no number (not on the sheet / not typed): ask for it instead of stopping.
+    -> 'run' (op now has its value), 'skip' or 'q'."""
+    note = ""
+    while True:
+        a = run.io.ask("text", f"{run.docno} {op['code']} {op['name']}: there is no number for this step "
+                       f"({op['source']}).{note}\nType the output, e.g. 120  (several outputs: Strawberry Pulp=400, Apple Pulp=90).",
+                       [("skip", "Skip this step"), ("q", "Stop here (resume later)")], allow_text=True,
+                       placeholder="Output, e.g. 120")
+        a = str(a or "").strip()
+        if a in ("q", "skip"):
+            return a
+        try:
+            if "=" in a:
+                by = {}
+                for part in a.split(","):
+                    if not part.strip():
+                        continue
+                    n, _, v = part.partition("=")
+                    if not n.strip():
+                        raise DataError(f"'{part.strip()}' has no item name")
+                    by[norm(n).lower()] = D(v, f"{op['name']}, {n.strip()}")
+                if not by:
+                    raise DataError("nothing typed")
+                op.update(action="run", by_item=by, value=sum(by.values()), source="typed by you during the run")
+            else:
+                op.update(action="run", by_item=None, value=D(a, op["name"]), source="typed by you during the run")
+            run.log(f"{op['code']} {op['name']}: you typed {a}")
+            return "run"
+        except DataError as e:
+            note = f"\n'{a}' was not understood: {e}"
+
+
 def operations(page, run, plan):
     prev = None
     check_page_processes(page, run, plan)
@@ -1368,6 +1403,14 @@ def operations(page, run, plan):
         if st == "skipped":
             run.results.append((op["code"], op["name"], "ALREADY SKIPPED", "", "", ""))
             continue
+        if op["action"] == "nodata":                  # no number for this step: ask for it (any step, any mode)
+            a = ask_missing(run, op)
+            if a == "q":
+                run.stopped = f"you stopped at {op['code']} {op['name']} (no number for it): resume later"
+                run.log("STOP: " + run.stopped)
+                return
+            if a == "skip":
+                op["action"] = "skip"
         if op["action"] == "skip":
             click_btn_in(card, "Skip")
             confirm_dialog(page, run, f"skip_{op['key']}", wait=4)
@@ -1376,10 +1419,6 @@ def operations(page, run, plan):
             run.ok(f"{op['code']}:skipped")
             run.results.append((op["code"], op["name"], "SKIPPED", "", "", ""))
             continue
-        if op["action"] == "nodata":
-            run.stopped = f"no data for {op['code']} {op['name']}: {op['source']}. Add the line to your data file and re-run with --resume."
-            run.log("STOP: " + run.stopped)
-            return
         res = run_operation(page, run, op, prev)
         if res:
             prev = res

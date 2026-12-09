@@ -26,6 +26,15 @@ Start. The bot works in its own Chromium window. Everything runs on your compute
 - **Mac/Linux:** `sh scripts/start.sh`
 - The old command-line version still works: `scripts\cli.bat` (see `scripts/README.md`).
 
+## Resume, and steps without a number (4.6.11)
+- **Resume** works on any step and does not need the form: open the work order in Pivot, click Resume. Steps that are
+  done are passed over; a step that is half done (setup or run started) is carried on from where it is.
+- A step with no number (not on the sheet, e.g. Cutting) no longer stops the run: the bot asks you to type it
+  (`120`, or `Strawberry Pulp=400, Apple Pulp=90` for several outputs), or you skip the step or stop. In Auto mode it
+  asks too (and the phone gets the "needs you" alert). The Plan shows these steps as ASKS YOU.
+- Numbers you did fill in the form are used for the steps that are not done yet, so clear the form when resuming a
+  different work order.
+
 ## The quantity rule
 If **Planned quantity** is blank the bot scales the BOM's own quantity by the drums you entered:
 - Drums entered = the number of weights of the **first** item in the homogenizer weights.

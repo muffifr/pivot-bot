@@ -353,7 +353,7 @@ def run_job(msg):
     run = E.execute(E.live_page(STATE["ctx"]), args, plan, resume=(msg.get("mode") == "resume"),
                     auto=bool(msg.get("auto")), io=JsonIO())
     try:
-        if str(run.docno).startswith("WO-"):
+        if str(run.docno).startswith("WO-") and plan["date"] and plan["item"]:
             import re as _re
             st = _re.sub(r"^\s*Status\s*", "", E.read_field(E.live_page(STATE["ctx"]), "Status"), flags=_re.I).strip()
             send(type="sync_rows", source="bot", rows=[{"doc": run.docno, "date": plan["date"].isoformat(), "item": plan["item"],
