@@ -965,6 +965,7 @@ def op_state(hdr) -> str:
 def ensure_open(hdr):
     if hdr.get_attribute("aria-expanded") != "true":
         hdr.click()
+        until(lambda: hdr.get_attribute("aria-expanded") == "true", 4, 0.2)   # never click it shut again by mistake
         nap(0.6)
 
 
@@ -1068,7 +1069,7 @@ def setup_with_retry(page, run, op, card, hdr):
     for attempt in range(1, 40):
         dlg = dialog(page)
         if not (dlg.count() and dlg.is_visible()):
-            click_btn_in(card, "Start setup")
+            click_btn_in(card, "Start setup", hdr)
             dlg = dialog(page)
             dlg.wait_for(state="visible", timeout=10000)
         cands = read_machines(page, dlg)
@@ -1306,9 +1307,22 @@ def run_operation(page, run, op, prev):
     return outs
 
 
-def click_btn_in(card, name):
+def click_btn_in(card, name, hdr=None, timeout=30.0):
+    """Click a button inside an operation's card. Pivot can be slow to fill a card that was just opened: wait up to
+    `timeout` s, and open the card again if it closed meanwhile."""
     b = card.get_by_role("button", name=re.compile(rf"^\s*{name}\s*$", re.I)).first
-    b.wait_for(state="visible", timeout=10000)
+
+    def ready():
+        if hdr is not None:
+            try:
+                if hdr.get_attribute("aria-expanded") != "true":
+                    hdr.click()
+                    nap(1.0)
+            except Exception:
+                pass
+        return b.is_visible()
+    if not until(ready, timeout, 0.5):
+        raise TimeoutError(f"the '{name}' button did not appear within {timeout:.0f} s")
     b.click()
 
 
@@ -1412,7 +1426,7 @@ def operations(page, run, plan):
             if a == "skip":
                 op["action"] = "skip"
         if op["action"] == "skip":
-            click_btn_in(card, "Skip")
+            click_btn_in(card, "Skip", hdr)
             confirm_dialog(page, run, f"skip_{op['key']}", wait=4)
             if not until(lambda: op_state(hdr) != "pending", 10):
                 run.manual(page, f"skip_{op['key']}", f"Skip {op['name']} yourself.")
