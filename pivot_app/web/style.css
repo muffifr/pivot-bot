@@ -244,4 +244,9 @@ textarea.wo-note{margin-top:6px;min-height:30px;resize:vertical;font-size:13px;p
 
 /* 4.6.1: Ask/Auto switch on the run bar */
 .btn.mode-chip{font-weight:600;min-width:74px}.btn.mode-chip.auto{background:var(--accent);color:#fff;border-color:var(--accent)}
-.rule-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.rule-row input{flex:1;min-width:120px}
+.rule-list{display:grid;gap:7px}
+.rule-row{display:grid;grid-template-columns:minmax(90px,.7fr) minmax(0,1.4fr) minmax(0,1.4fr) 70px 30px;gap:8px;align-items:center}
+.rule-row input{width:100%;min-width:0}
+.rule-head{font-size:12px;color:var(--mute);font-weight:600}
+.rule-del{border:0;background:none;color:var(--err);cursor:pointer;font-size:19px;border-radius:6px;height:32px}.rule-del:hover{background:var(--err-s)}
+@media (max-width:760px){.rule-row{grid-template-columns:1fr 1fr 64px 30px}.rule-row>:nth-child(1){grid-column:1/-1}.rule-head{display:none}}

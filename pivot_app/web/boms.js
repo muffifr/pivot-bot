@@ -40,13 +40,14 @@ let RULES = [];
 const rulesCard = h('div', { class: 'card', style: 'max-width:760px;margin-top:16px' });
 async function drawRules() {
   try { RULES = await App.api('/api/bom_rules'); } catch (e) { RULES = []; }
-  const rows = h('div', { class: 'rows' });
-  const drawRows = () => rows.replaceChildren(...RULES.map((r, k) => {
-    const inp = (key, ph, w) => { const e = h('input', { type: key === 'factor' ? 'number' : 'text', value: r[key] ?? '', placeholder: ph, style: w ? `max-width:${w}` : '', step: 'any', min: 0 }); e.oninput = () => r[key] = e.value; return e; };
-    return h('div', { class: 'row rule-row' }, inp('flavour', 'Flavour, e.g. Peach', '140px'), inp('normal', 'Usual item, e.g. {flavour} Pulp - Drum'),
-      inp('special', 'Use instead, e.g. Peach Pulp 100kg - Drum'), h('span', { class: 'hint' }, 'qty ×'), inp('factor', '2', '70px'),
-      h('button', { title: 'Remove', onclick: () => { RULES.splice(k, 1); drawRows(); } }, '×'));
-  }), h('button', { class: 'btn small', onclick: () => { RULES.push({ flavour: '', normal: '{flavour} Pulp - Drum', special: '', factor: 1 }); drawRows(); } }, '+ Add a rule'));
+  const rows = h('div', { class: 'rule-list' });
+  const head = h('div', { class: 'rule-row rule-head' }, h('span', {}, 'Flavour'), h('span', {}, 'Usual item'), h('span', {}, 'Use instead'), h('span', {}, 'Qty ×'), h('span', {}));
+  const drawRows = () => rows.replaceChildren(head, ...RULES.map((r, k) => {
+    const inp = (key, ph, label) => { const e = h('input', { type: key === 'factor' ? 'number' : 'text', value: r[key] ?? '', placeholder: ph, 'aria-label': label, step: 'any', min: 0 }); e.oninput = () => r[key] = e.value; return e; };
+    return h('div', { class: 'rule-row' }, inp('flavour', 'e.g. Peach', 'Flavour'), inp('normal', 'e.g. {flavour} Pulp - Drum', 'Usual item'),
+      inp('special', 'e.g. Peach Pulp 100kg - Drum', 'Use instead'), inp('factor', '2', 'Quantity factor'),
+      h('button', { class: 'rule-del', title: 'Remove this rule', onclick: () => { RULES.splice(k, 1); drawRows(); } }, '×'));
+  }), h('button', { class: 'btn small', style: 'justify-self:start', onclick: () => { RULES.push({ flavour: '', normal: '{flavour} Pulp - Drum', special: '', factor: 1 }); drawRows(); } }, '+ Add a rule'));
   drawRows();
   const save = async () => { const r = await App.api('/api/bom_rules', { rules: RULES }); if (!r.ok) return App.toast(r.error, 6000); RULES = r.rules; drawRules(); App.toast('Rules saved'); };
   rulesCard.replaceChildren(h('h3', {}, 'Flavour item rules', h('small', {}, 'when a flavour uses another item than the usual one')), rows,
