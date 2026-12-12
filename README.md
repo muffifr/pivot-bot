@@ -140,16 +140,18 @@ Makes items on Pivot's Items page (`/items`, set in Settings) with **Add item**,
   gets the usual item back and half the quantity. Each change is listed in the run's notes.
 
 ## Packing (Packing tab)
-1. Type the **pack size** (e.g. `50gm`) and the **work order date** (today by default). Optional: how much was packed
-   and the new BOM code. The base BOM is **BOM-002-GCZ-100 bites to 100gm Box** (for 100gm); you can change both.
-2. The new BOM's code and name are the base ones with the size swapped (`BOM-002-GCZ-100` -> `BOM-002-GCZ-50`).
-   The bot **checks Pivot first**: if a BOM with that code or name exists, it is used and nothing new is made.
-3. Otherwise it duplicates the base BOM. Every item with the base size in its name (production item, box, label...)
-   becomes the same item in the new size (`100gm Box` -> `50gm Box`); not found exactly, you pick. For every other input
-   (the bites) it asks the quantity and suggests one by weight (0.1 for 100gm -> 0.05 for 50gm). Code, Name, Active,
-   **Save**, **Update cost**.
-4. It asks how much was packed (unless you typed it), then makes the work order for that BOM, quantity and date:
-   Save, Submit, Approve, Release. The packing operation itself is left to you.
+1. Type the **flavour** (e.g. `Mango Chili`), the **pack size** (e.g. `50gm`, blank = 100gm) and the **date it was packed**
+   (today by default). Optional: how much was packed and the new BOM code. The base BOM is
+   **BOM-002-GCZ-100 bites to 100gm Box** (Guava Chili Zing, 100gm); you can change it.
+2. The bot confirms the base flavour, then suggests the new code with the flavour letters and size swapped
+   (`BOM-002-GCZ-100 bites to 100gm Box` -> `BOM-002-MC-50 bites to 50gm Box`); you confirm or type another.
+   It **checks Pivot first**: if a BOM with that code or name exists, it is used and nothing new is made.
+3. Otherwise it duplicates the base BOM and puts the new flavour and size in every item name (bites, inner pouch, outer
+   box, production item); not found exactly, you pick. New size: the bites become size + 3 g (50gm: 0.053 kg), and it
+   asks the reel and glue quantities (suggested by weight). Code, Name, **Active**, **Save**, **Update cost**.
+4. It asks how much was packed (unless you typed it), makes the work order for that BOM, quantity and date
+   (Save, Submit, Approve, Release), then runs **Inner packaging** and **Box packaging** like any work order, with the
+   packed quantity as the output of each.
 
 ## The Pivot browser (own window, or inside the app)
 By default **Open Pivot browser** opens a normal, maximized browser window, like any program.

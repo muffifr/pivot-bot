@@ -1108,19 +1108,20 @@ def api_packing_run(q, body):
     if not CORE.alive() or not CORE.state["browser"]:
         return {"ok": False, "error": "Open the Pivot browser first."}
     from . import packing as P
-    req = {k: str(body.get(k) or "").strip() for k in ("size", "base", "base_size", "code", "qty", "date")}
+    req = {k: str(body.get(k) or "").strip() for k in ("flavour", "size", "base", "base_size", "code", "qty", "date")}
     try:
-        req["size"] = P.nice_size(req["size"])
         req["base_size"] = P.nice_size(req["base_size"] or P.DEFAULT_BASE_SIZE)
+        req["size"] = P.nice_size(req["size"] or req["base_size"])
         if req["date"]:
             E.parse_date(req["date"])
     except (P.SizeError, E.DataError) as e:
         return {"ok": False, "error": str(e)}
-    if req["size"] == req["base_size"] and not req["code"]:
-        return {"ok": False, "error": f"{req['size']} is the base size: the base BOM is already for it"}
+    if req["size"] == req["base_size"] and not req["flavour"]:
+        return {"ok": False, "error": f"Fill in the flavour (or another size than {req['size']}): the base BOM is already for that"}
     if req["qty"] and (P.B.to_number(req["qty"]) or 0) <= 0:
         return {"ok": False, "error": f"Packed quantity '{req['qty']}' is not a number above 0"}
-    remember(base_bom=req["base"])
+    from . import items as I
+    remember(base_bom=req["base"], flavour=I.nice_flavour(req["flavour"]))
     CORE.send({"cmd": "packing", "req": req, "auto": bool(body.get("auto")), "settings": load_settings()})
     return {"ok": True}
 
