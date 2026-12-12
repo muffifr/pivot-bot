@@ -579,6 +579,58 @@ def read_processes(msg):
     send(type="processes_read", processes=[{"name": n, "optional": o, "machine": ""} for n, o in found])
 
 
+@command("read_wo")
+def read_wo(msg):
+    """Read the work order open in the Pivot browser, for the New work order form: item, BOM, date, planned qty and
+    the actual output of every completed step. Read-only."""
+    import re as _re
+    if not browser_alive():
+        send(type="wo_read", error="Open the Pivot browser first.")
+        return
+    page = E.live_page(STATE["ctx"])
+    found = E.page_process_names(page)
+    if not found:
+        send(type="wo_read", error="No work order is open in the Pivot browser. Open one (it lists steps like "
+                                   "'10 OP-00 - DECANTING') and try again.")
+        return
+
+    def val(label):
+        try:
+            return (page.get_by_label(label, exact=True).first.input_value() or "").strip()
+        except Exception:
+            return ""
+    item = _re.sub(r"\s*Production item\s*$|^\s*Production item\s*", "", E.read_field(page, "Production item"), flags=_re.I).strip()
+    bom = E.bom_text(page)
+    m = _re.match(r"^(\S+)\s+v", bom)                 # "BOM-002-P-10gm-Bar vWastage + 1 drum" -> the code
+    doc = val("Document number")
+    if not _re.match(r"WO-", doc):
+        m2 = _re.search(r"WO-\d{4}-\d+", page.inner_text("body"))
+        doc = m2.group(0) if m2 else ""
+    date = val("Document date")
+    outputs, steps = [], []
+    for name, optional in found:
+        hdr, card = E.op_card(page, {"name": name})
+        try:
+            st = E.op_state(hdr)
+        except Exception:
+            st = "unknown"
+        steps.append({"name": name, "state": st})
+        if st != "completed":
+            continue
+        try:
+            E.ensure_open(hdr)
+            outs = E.read_outputs(card)
+        except Exception:
+            outs = []
+        if not outs or any(a is None for _, a in outs):
+            continue
+        v = E.fmt(outs[0][1]) if len(outs) == 1 else ", ".join(f"{i}={E.fmt(a)}" for i, a in outs)
+        outputs.append({"k": E.PC.slug(name), "v": v, "name": name})
+    send(type="wo_read", data={"doc": doc, "item": item.split("—")[0].strip() if "—" in item else item,
+                               "item_full": item, "bom": m.group(1) if m else bom, "date": date if _re.match(r"\d{4}-\d{2}-\d{2}$", date) else "",
+                               "qty": val("Planned qty"), "outputs": outputs, "steps": steps})
+
+
 @command("idle_close")
 def idle_close(msg):
     """Settings changed: close the Pivot browser after this many idle minutes (0 = never)."""

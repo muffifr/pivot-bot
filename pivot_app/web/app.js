@@ -401,6 +401,24 @@ App.newOnDate = date => {
   const v = $('#view-new'); if (v) { v.innerHTML = ''; renderNew(v); checkPlan(); }
   App.show('new'); App.toast('Date set to ' + new Date(date + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ': fill in the rest from the sheet', 5000);
 };
+// "Import from the open work order": the bot read Pivot's open work order; put its values in the form
+App.on('wo_read', async ev => {
+  if (ev.error) return App.toast(ev.error, 7000);
+  const d = ev.data || {}, done = (d.steps || []).filter(s => s.state === 'completed').map(s => s.name);
+  const known = new Set(((App.config || {}).processes || []).map(p => p.key));
+  const outs = (d.outputs || []).filter(o => !known.size || known.has(o.k));
+  const skipped = (d.outputs || []).filter(o => known.size && !known.has(o.k)).map(o => o.name);
+  if (!(await App.confirm('Fill the form from ' + (d.doc || 'the open work order') + '?',
+    `Item: ${d.item_full || d.item || '-'}\nBOM: ${d.bom || '-'}\nDate: ${d.date || '-'}\nPlanned qty: ${d.qty || '-'}\n`
+    + (outs.length ? '\nOutputs of the steps already done:\n' + outs.map(o => `  ${o.name}: ${o.v}`).join('\n') : '\nNo step is completed yet.')
+    + (skipped.length ? '\n\nNot in your Processes list (left out): ' + skipped.join(', ') : '')
+    + '\n\nThis replaces what is in the form now.', 'Fill the form'))) return;
+  UI = Object.assign(defaultUI(), { item: d.item || '', bom: d.bom || '', date: d.date || '', qty: d.qty || '',
+    outputs: outs.length ? outs.map(o => ({ k: o.k, v: o.v })) : defaultUI().outputs });
+  try { localStorage.setItem('pivot_ui', JSON.stringify(UI)); } catch (e) {}
+  const v = $('#view-new'); if (v) { v.innerHTML = ''; renderNew(v); checkPlan(); }
+  App.show('new'); App.toast(`Filled from ${d.doc || 'the open work order'}` + (done.length ? `: ${done.length} step(s) already done` : ''), 5000);
+});
 function toRaw(ui) {
   const named = ui.weights.some(r => r.name.trim());
   const hw = named
@@ -478,7 +496,9 @@ function renderNew(view) {
     UI = fromEngine(r.data); localStorage.setItem('pivot_ui', JSON.stringify(UI)); view.innerHTML = ''; renderNew(view); checkPlan(); App.toast('Imported ' + f.name); fileIn.value = '';
   };
   const left = h('div', {},
-    h('div', { class: 'card' }, h('h3', {}, 'Work order'),
+    h('div', { class: 'card' }, h('h3', {}, 'Work order', h('span', { class: 'grow' }),
+        h('button', { class: 'btn small', id: 'wo-import', title: 'Fill these boxes from the work order that is open in the Pivot browser (item, BOM, date, quantity, outputs of the steps already done)',
+          onclick: async () => { const r = await App.api('/api/wo/import', {}); if (!r.ok) return App.toast(r.error, 5000); App.toast('Reading the open work order in Pivot...', 3000); } }, 'Import from the open work order')),
       field('Production item', 'item', { placeholder: 'e.g. SFG037 (code or full name)', list: 'recent-item', autocomplete: 'off' }),
       field('BOM', 'bom', { placeholder: 'blank = choose from Pivot\'s BOM list', list: 'recent-wo_bom', autocomplete: 'off' }, 'Blank: if Pivot offers several BOMs the bot shows a numbered list to choose from (in Auto mode too).'),
       h('div', { class: 'two' },
@@ -517,6 +537,7 @@ function gate() {
   const why = App.state.job === 'running' ? 'A run is going on: wait for it to finish.' : !(App.plan && App.plan.ok) ? 'Fill in the form: the Plan says what is missing (red box).'
     : !App.state.browser ? 'Open the Pivot browser first (top right: "Pivot closed").' : '';
   const a = $('#btn-start'), b = $('#btn-resume'); if (a) { a.disabled = !ok; a.title = why; App.why(a, why); }
+  const imp = $('#wo-import'); if (imp) imp.disabled = !App.state.browser || App.state.job === 'running';
   // Resume does not need the form: the work order is already in Pivot (missing step numbers are asked for)
   if (b) { const okR = App.state.browser && App.state.job !== 'running'; b.disabled = !okR; b.title = okR ? 'Open the work order in Pivot first; the bot goes on from the first step that is not done' : why; }
 }
@@ -613,8 +634,16 @@ App.addTab({ id: 'templates', title: 'Templates', render(view) {
   const draw = async () => {
     const t = await App.api('/api/templates'); list.innerHTML = '';
     if (!t.length) list.append(h('div', { class: 'empty' }, svg('inbox'), 'No templates yet. Fill the form and use "Save as template".'));
-    t.forEach(x => list.append(h('div', { class: 'item' }, h('div', { class: 'grow' }, x.name),
-      h('button', { class: 'btn small', onclick: async () => { const r = await App.api('/api/templates/load?name=' + encodeURIComponent(x.name)); if (!r.ok) return; UI = Object.assign(defaultUI(), r.data.ui); localStorage.setItem('pivot_ui', JSON.stringify(UI)); const v = $('#view-new'); v.innerHTML = ''; renderNew(v); checkPlan(); App.show('new'); App.toast('Loaded ' + x.name); } }, 'Load'),
+    t.forEach(x => list.append(h('div', { class: 'item' }, h('div', { class: 'grow' }, x.name, x.steps && x.steps.length ? h('small', {}, x.steps.join(' > ')) : h('small', {}, 'no processes saved (older template)')),
+      h('button', { class: 'btn small', onclick: async () => {
+        const r = await App.api('/api/templates/load?name=' + encodeURIComponent(x.name)); if (!r.ok) return;
+        const cfg = r.data.config, mine = ((App.config || {}).processes || []).map(p => p.name).join(' > ');
+        if (cfg && cfg.processes && cfg.processes.length && cfg.processes.map(p => p.name).join(' > ') !== mine) {
+          const use = await App.confirm('Use this template\'s processes too?', `${x.name} was saved with these steps:\n${cfg.processes.map(p => p.name + (p.optional ? ' (optional)' : '')).join(' > ')}\n\nNow you have:\n${mine || '-'}\n\nYes: switch the Processes list (and its rules) to the template's.`, 'Use its processes');
+          if (use) { const s = await App.api('/api/config/save', { processes: cfg.processes, ...(cfg.rules ? { rules: cfg.rules } : {}) }); if (!s.ok) App.toast(s.error, 6000); else { App.config = await App.api('/api/config'); App.emit('config_loaded', App.config); } }
+        }
+        UI = Object.assign(defaultUI(), r.data.ui); localStorage.setItem('pivot_ui', JSON.stringify(UI)); const v = $('#view-new'); v.innerHTML = ''; renderNew(v); checkPlan(); App.show('new'); App.toast('Loaded ' + x.name);
+      } }, 'Load'),
       h('button', { class: 'btn small', onclick: async () => { if (await App.confirm('Delete template?', x.name, 'Delete', true)) { await App.api('/api/templates/delete', { name: x.name }); draw(); } } }, 'Delete'))));
   };
   App.on('templates', draw); App.tabs.templates.onShow = draw;

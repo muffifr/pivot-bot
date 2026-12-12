@@ -1214,13 +1214,22 @@ def api_set_settings(q, body):
 
 @route("GET", "/api/templates")
 def api_templates(q, body):
-    return [{"name": f.stem, "mtime": f.stat().st_mtime} for f in sorted(templates_dir().glob("*.json"))]
+    out = []
+    for f in sorted(templates_dir().glob("*.json")):
+        try:
+            cfg = json.loads(f.read_text(encoding="utf-8")).get("config") or {}
+        except (OSError, ValueError):
+            cfg = {}
+        out.append({"name": f.stem, "mtime": f.stat().st_mtime, "steps": [p.get("name") for p in cfg.get("processes") or []]})
+    return out
 
 
 @route("POST", "/api/templates/save")
 def api_tpl_save(q, body):
     name = safe_name(body.get("name"))
-    (templates_dir() / f"{name}.json").write_text(json.dumps(body["data"], indent=2), encoding="utf-8")
+    data = dict(body["data"])
+    data.setdefault("config", current_config())          # the process list and rules go with the template
+    (templates_dir() / f"{name}.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
     return {"ok": True, "name": name}
 
 
@@ -1375,6 +1384,22 @@ def api_config_reset(q, body):
     E.apply_config({})
     CORE.publish({"type": "config", "state": "saved"})
     return {"ok": True}
+
+
+@route("POST", "/api/wo/import")
+def api_wo_import(q, body):
+    """Fill the New work order form from the work order open in Pivot (the answer comes as a 'wo_read' event)."""
+    if not CORE.alive() or not CORE.state["browser"]:
+        return {"ok": False, "error": "Open the Pivot browser first."}
+    if CORE.state["job"] == "running":
+        return {"ok": False, "error": "A run is going on: wait for it to finish."}
+    CORE.send({"cmd": "read_wo"})
+    return {"ok": True}
+
+
+def current_config() -> dict:
+    return {"processes": [{k: p[k] for k in ("name", "optional", "machine")} for p in E.PROCESSES],
+            "rules": {k: dict(v) for k, v in E.RULES_CFG.items()}}
 
 
 @route("POST", "/api/config/import")
