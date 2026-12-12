@@ -1101,6 +1101,30 @@ def api_boms_run(q, body):
     return {"ok": True}
 
 
+@route("POST", "/api/packing/run")
+def api_packing_run(q, body):
+    if CORE.state["job"] == "running":
+        return {"ok": False, "error": "a job is already running"}
+    if not CORE.alive() or not CORE.state["browser"]:
+        return {"ok": False, "error": "Open the Pivot browser first."}
+    from . import packing as P
+    req = {k: str(body.get(k) or "").strip() for k in ("size", "base", "base_size", "code", "qty", "date")}
+    try:
+        req["size"] = P.nice_size(req["size"])
+        req["base_size"] = P.nice_size(req["base_size"] or P.DEFAULT_BASE_SIZE)
+        if req["date"]:
+            E.parse_date(req["date"])
+    except (P.SizeError, E.DataError) as e:
+        return {"ok": False, "error": str(e)}
+    if req["size"] == req["base_size"] and not req["code"]:
+        return {"ok": False, "error": f"{req['size']} is the base size: the base BOM is already for it"}
+    if req["qty"] and (P.B.to_number(req["qty"]) or 0) <= 0:
+        return {"ok": False, "error": f"Packed quantity '{req['qty']}' is not a number above 0"}
+    remember(base_bom=req["base"])
+    CORE.send({"cmd": "packing", "req": req, "auto": bool(body.get("auto")), "settings": load_settings()})
+    return {"ok": True}
+
+
 @route("POST", "/api/answer")
 def api_answer(q, body):
     CORE.send({"cmd": "answer", "id": body["id"], "value": body.get("value", "")})
@@ -1285,6 +1309,8 @@ def run_kind(lines, debug_names) -> str:
         return "undo"
     if "New BOM for" in text:
         return "bom"
+    if "Packing: " in text:
+        return "pack"
     if any(re.search(r"sync_list|details_", n) for n in debug_names):
         return "sync"
     if any("probe" in n for n in debug_names) and all("debug bundle saved" in l for l in lines):

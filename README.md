@@ -139,6 +139,18 @@ Makes items on Pivot's Items page (`/items`, set in Settings) with **Add item**,
 - New BOM for Peach: the pulp line gets the 100kg item and twice the quantity. A BOM copied from Peach to another flavour
   gets the usual item back and half the quantity. Each change is listed in the run's notes.
 
+## Packing (Packing tab)
+1. Type the **pack size** (e.g. `50gm`) and the **work order date** (today by default). Optional: how much was packed
+   and the new BOM code. The base BOM is **BOM-002-GCZ-100 bites to 100gm Box** (for 100gm); you can change both.
+2. The new BOM's code and name are the base ones with the size swapped (`BOM-002-GCZ-100` -> `BOM-002-GCZ-50`).
+   The bot **checks Pivot first**: if a BOM with that code or name exists, it is used and nothing new is made.
+3. Otherwise it duplicates the base BOM. Every item with the base size in its name (production item, box, label...)
+   becomes the same item in the new size (`100gm Box` -> `50gm Box`); not found exactly, you pick. For every other input
+   (the bites) it asks the quantity and suggests one by weight (0.1 for 100gm -> 0.05 for 50gm). Code, Name, Active,
+   **Save**, **Update cost**.
+4. It asks how much was packed (unless you typed it), then makes the work order for that BOM, quantity and date:
+   Save, Submit, Approve, Release. The packing operation itself is left to you.
+
 ## The Pivot browser (own window, or inside the app)
 By default **Open Pivot browser** opens a normal, maximized browser window, like any program.
 Experimental: **Pivot** tab → **Try showing it here** reopens it inside the app's Pivot tab (a live picture; your clicks,
@@ -250,6 +262,7 @@ The app is built in small parts so features can be added without touching the re
 | something read from Pivot for the calendar | `pivot_app/calendar_reader.py` (cache: `calendar_store.py`, tab: `web/calendar.js`) |
 | creating items / item templates | `pivot_app/items.py`, `web/items.js` |
 | new BOM for another flavour | `pivot_app/boms.py`, `web/boms.js` |
+| packing BOM + work order | `pivot_app/packing.py`, `web/packing.js` |
 | phone alerts (ntfy) | `pivot_app/phone_alerts.py`, `web/phone_alerts.js` |
 | the Pivot browser inside the app (Pivot tab) | `web/browser_view.js` (+ `launch` in `engine.py`) |
 | how updates work | `pivot_app/updater.py` |
