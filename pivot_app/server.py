@@ -1112,9 +1112,13 @@ def api_packing_run(q, body):
         q = str(body.get("qty") or "").strip()
         if q and (P.B.to_number(q) or 0) <= 0:
             return {"ok": False, "error": f"Packed quantity '{q}' is not a number above 0"}
-        CORE.send({"cmd": "packing", "req": {"finish": True, "qty": q}, "auto": bool(body.get("auto")), "settings": load_settings()})
+        kg = str(body.get("bites_kg") or "").strip()
+        if kg and (P.B.to_number(kg) or 0) <= 0:
+            return {"ok": False, "error": f"Bites used '{kg}' is not a number of kg above 0"}
+        CORE.send({"cmd": "packing", "req": {"finish": True, "qty": q, "bites_kg": kg}, "auto": bool(body.get("auto")), "settings": load_settings()})
         return {"ok": True}
-    req = {k: str(body.get(k) or "").strip() for k in ("flavour", "size", "base", "base_size", "code", "qty", "date", "bites", "steps")}
+    req = {k: str(body.get(k) or "").strip() for k in ("flavour", "size", "base", "base_size", "code", "qty", "date", "bites", "steps",
+                                               "bites_kg", "brand", "base_brand")}
     try:
         req["base_size"] = P.nice_size(req["base_size"] or P.DEFAULT_BASE_SIZE)
         req["size"] = P.nice_size(req["size"] or req["base_size"])
@@ -1122,10 +1126,12 @@ def api_packing_run(q, body):
             E.parse_date(req["date"])
     except (P.SizeError, E.DataError) as e:
         return {"ok": False, "error": str(e)}
-    if req["size"] == req["base_size"] and not req["flavour"]:
-        return {"ok": False, "error": f"Fill in the flavour (or another size than {req['size']}): the base BOM is already for that"}
+    if req["size"] == req["base_size"] and not req["flavour"] and not req["brand"]:
+        return {"ok": False, "error": f"Fill in the flavour, brand or another size than {req['size']}: the base BOM is already for that"}
     if req["qty"] and (P.B.to_number(req["qty"]) or 0) <= 0:
         return {"ok": False, "error": f"Packed quantity '{req['qty']}' is not a number above 0"}
+    if req["bites_kg"] and (P.B.to_number(req["bites_kg"]) or 0) <= 0:
+        return {"ok": False, "error": f"Bites used '{req['bites_kg']}' is not a number of kg above 0"}
     from . import items as I
     remember(base_bom=req["base"], flavour=I.nice_flavour(req["flavour"]))
     CORE.send({"cmd": "packing", "req": req, "auto": bool(body.get("auto")), "settings": load_settings()})

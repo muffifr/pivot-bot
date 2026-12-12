@@ -9,9 +9,9 @@ F.date = today();                    // the date starts at today every time the 
 const keep = () => { try { localStorage.setItem('pivot_pack_form', JSON.stringify(F)); } catch (e) {} };
 function gate() {
   const b = $('#pack-start'); if (!b) return;
-  const full = (F.flavour || '').trim() || ((F.size || '').trim() && (F.size || '').trim() !== (F.base_size || '100gm').trim());
+  const full = (F.flavour || '').trim() || (F.brand || '').trim() || ((F.size || '').trim() && (F.size || '').trim() !== (F.base_size || '100gm').trim());
   b.disabled = !(App.state.browser && App.state.job !== 'running' && full);
-  b.title = !App.state.browser ? 'Open the Pivot browser first' : App.state.job === 'running' ? 'A job is running' : !full ? 'Fill in the flavour and/or the pack size' : '';
+  b.title = !App.state.browser ? 'Open the Pivot browser first' : App.state.job === 'running' ? 'A job is running' : !full ? 'Fill in the flavour, brand and/or pack size' : '';
   App.why(b, b.title);
   const f = $('#pack-finish'); if (f) f.disabled = !(App.state.browser && App.state.job !== 'running');
 }
@@ -22,9 +22,9 @@ function field(label, key, ph, hint, opts = {}) {
 }
 async function start() {
   const date = F.date || today();
-  const text = `Flavour: ${(F.flavour || '').trim() || '(same as the base)'}\nPack size: ${(F.size || '').trim() || F.base_size || '100gm'}\nBase BOM: ${F.base || BASE} (${F.base_size || '100gm'})\nNew BOM code: ${(F.code || '').trim() || '(base code with the size swapped)'}\nPacked: ${(F.qty || '').trim() || '(the bot asks)'}\nWork order date: ${date}${(F.bites || '').trim() ? `\nBites item: ${F.bites}` : ''}\nSteps now: ${F.steps === 'inner' ? 'inner packaging only' : 'inner and box packaging'}`;
+  const text = `Flavour: ${(F.flavour || '').trim() || '(same as the base)'}\nPack size: ${(F.size || '').trim() || F.base_size || '100gm'}\nBase BOM: ${F.base || BASE} (${F.base_size || '100gm'})\nNew BOM code: ${(F.code || '').trim() || '(base code with the size swapped)'}\nBrand: ${(F.brand || '').trim() || '(same as the base)'}\nPacked: ${(F.qty || '').trim() || '(the bot asks)'}\nBites used: ${(F.bites_kg || '').trim() ? F.bites_kg + ' kg' : '(the bot asks)'}\nWork order date: ${date}${(F.bites || '').trim() ? `\nBites item: ${F.bites}` : ''}\nSteps now: ${F.steps === 'inner' ? 'inner packaging only' : 'inner and box packaging'}`;
   if (App.mode() === 'ask' && !(await App.confirm('Packing: BOM and work order?', text, 'Start'))) return;
-  const r = await App.api('/api/packing/run', { flavour: F.flavour, size: F.size, base: F.base, base_size: F.base_size, code: F.code, qty: F.qty, date, bites: F.bites, steps: F.steps || 'all', auto: App.mode() === 'auto' });
+  const r = await App.api('/api/packing/run', { flavour: F.flavour, size: F.size, base: F.base, base_size: F.base_size, code: F.code, qty: F.qty, date, bites: F.bites, bites_kg: F.bites_kg, brand: F.brand, steps: F.steps || 'all', auto: App.mode() === 'auto' });
   if (!r.ok) return App.toast(r.error, 6000);
   App.show('run');
 }
@@ -47,11 +47,13 @@ App.addTab({ id: 'packing', title: 'Packing', icon: 'box', after: 'boms', onShow
       field('Pack size', 'size', 'e.g. 50gm (blank = 100gm)', 'Items with the base size in their name get this size instead.')),
     h('div', { class: 'two' }, field('Packed quantity (optional)', 'qty', 'blank = the bot asks', 'How much was packed: the work order\'s Planned qty.', { inputmode: 'decimal' }),
       field('Work order date', 'date', 'YYYY-MM-DD', 'The day it was packed.', { type: 'date' })),
+    h('div', { class: 'two' }, field('Bites used, kg (optional)', 'bites_kg', 'blank = the bot asks', 'What was ACTUALLY used (weighed), e.g. 147. It goes in the work order instead of the BOM amount, before materials are requested.', { inputmode: 'decimal' }),
+      field('Brand (optional)', 'brand', 'e.g. Frupia (blank = Khaso Aam)', 'Another brand: its name goes in every item and the BOM code, e.g. Peach 100gm - Frupia.')),
     h('div', { class: 'two' }, field('Bites item (optional)', 'bites', 'blank = the flavour\'s usual bites', 'When the bites are not the usual item, e.g. Leather Bites - Peach - Frupia.'), stepsBox()),
     field('New BOM code (optional)', 'code', 'blank = the bot suggests one and you confirm it', 'e.g. Mango Chili 50gm: BOM-002-GCZ-100 bites to 100gm Box -> BOM-002-MC-50 bites to 50gm Box.'),
     h('div', { class: 'two' }, field('Base BOM (code or name)', 'base', BASE, 'The packing BOM to copy. The original is never changed.', { list: 'recent-base_bom' }),
       field('Base BOM is for', 'base_size', '100gm', '')),
-    h('div', { class: 'hint' }, 'What the bot does: confirms the base flavour, works out the new BOM code and name, CHECKS whether Pivot already has that BOM and uses it if so. Otherwise it duplicates the base BOM, puts the new flavour and size in every item name (bites, inner pouch, outer box, production item), for a new size sets the bites to the size + 3 g (50gm: 0.053 kg) and asks the reel and glue (suggested by weight), saves and updates the cost. Then it asks how much was packed (unless you filled it in) and makes the work order for the date and runs it like every other work order: Save, Submit, Approve, Release, then Inner packaging and Box packaging with the packed quantity as output.'),
+    h('div', { class: 'hint' }, 'What the bot does: confirms the base flavour, works out the new BOM code and name, CHECKS whether Pivot already has that BOM and uses it if so. Otherwise it duplicates the base BOM, puts the new flavour and size in every item name (bites, inner pouch, outer box, production item), for a new size sets the bites to the size + 3 g (50gm: 0.053 kg) and asks the reel and glue (suggested by weight), saves and updates the cost. Then it asks how much was packed (unless you filled it in) and makes the work order for the date and runs it like every other work order: Save, Submit, Approve, Release, then Inner packaging (on MC-05, with the bites you actually used) and Box packaging with the packed quantity as output.'),
     h('div', { class: 'toolbar', style: 'margin-top:12px' }, h('button', { class: 'btn primary', id: 'pack-start', onclick: start }, 'Start'),
       h('button', { class: 'btn', id: 'pack-finish', onclick: finish, title: 'Runs the remaining steps of the packing work order open in the Pivot browser' }, 'Finish open work order'))));
   gate(); App.tidyHints(view);

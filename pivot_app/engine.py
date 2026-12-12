@@ -1161,6 +1161,50 @@ def set_chained_inputs(page, run, card, prev, op):
                    f"({fmt_outs(prev)}). If one should be changed, change it now.")
 
 
+def set_actual_inputs(page, run, card, op):
+    """op["inputs"](item, unit) -> the quantity actually used, or None to leave the row. Filled BEFORE Request
+    materials, because the requisition locks the Qty cells (e.g. packing: the kg of bites really used)."""
+    pick, done = op["inputs"], 0
+    for ti, t in enumerate(tables(card)):
+        hs = [h.lower() for h in t["headers"]]
+        qi = next((i for i, h in enumerate(hs) if h in ("qty", "quantity")), None)
+        ui = next((i for i, h in enumerate(hs) if h in ("uom", "unit")), None)
+        if qi is None or any("output" in h for h in hs):
+            continue
+        for ri, row in enumerate(t["rows"]):
+            if qi >= len(row):
+                continue
+            item = norm(row[0])
+            want = pick(item, norm(row[ui]) if ui is not None and ui < len(row) else "")
+            if want is None:
+                continue
+            done += 1
+            cur = to_dec(row[qi])
+            if cur == want:
+                run.ok(f"{op['code']}:inputs", f"input '{item}' is already {fmt(want)}")
+                continue
+            if not str(row[qi]).startswith("INPUT:"):
+                run.manual(page, f"inputs_{op['key']}", f"'{item}' shows {fmt(cur) if cur is not None else '?'} but "
+                           f"{fmt(want)} was used, and the field is locked (a material requisition probably exists). "
+                           f"Fix it in Pivot, then continue.")
+                continue
+            inp = card.locator("table").nth(ti).locator("tbody tr").nth(ri).locator("td").nth(qi).locator("input").first
+            try:
+                inp.fill(fmt(want), timeout=5000)
+                inp.press("Tab")
+                nap(0.3)
+                back = to_dec(inp.input_value())
+            except Exception:
+                back = None
+            if back != want:
+                run.manual(page, f"inputs_{op['key']}", f"Input '{item}' shows {back}, should be {fmt(want)}. Fix it.")
+            else:
+                run.ok(f"{op['code']}:inputs", f"input '{item}' set to {fmt(want)} (actually used)")
+    if not done:
+        run.manual(page, f"inputs_{op['key']}", f"I found no input row of {op['name']} to set to the amount actually "
+                   f"used. Set it yourself before Request materials, then continue.")
+
+
 def run_operation(page, run, op, prev):
     hdr, card = op_card(page, op)
     ensure_open(hdr)
@@ -1182,6 +1226,8 @@ def run_operation(page, run, op, prev):
     if start_run().is_visible() or req().is_visible():
         if prev and rule_on("chain_output"):
             set_chained_inputs(page, run, card, prev, op)
+        if op.get("inputs"):
+            set_actual_inputs(page, run, card, op)
         t0 = time.time()
         waited = False
         while not start_run().is_visible():

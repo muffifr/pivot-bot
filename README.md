@@ -149,9 +149,13 @@ Makes items on Pivot's Items page (`/items`, set in Settings) with **Add item**,
 3. Otherwise it duplicates the base BOM and puts the new flavour and size in every item name (bites, inner pouch, outer
    box, production item); not found exactly, you pick. New size: the bites become size + 3 g (50gm: 0.053 kg), and it
    asks the reel and glue quantities (suggested by weight). Code, Name, **Active**, **Save**, **Update cost**.
-4. It asks how much was packed (unless you typed it), makes the work order for that BOM, quantity and date
-   (Save, Submit, Approve, Release), then runs **Inner packaging** and **Box packaging** like any work order, with the
-   packed quantity as the output of each.
+4. It asks how much was packed (unless you typed it) and **how many kg of bites were actually used** (unless you typed
+   it), makes the work order for that BOM, quantity and date (Planned qty = packs; the BOM is for 1 pack), Save,
+   Submit, Approve, Release, then runs **Inner packaging** and **Box packaging** on **MC-05** like any work order, with
+   the packed quantity as the output of each. The bites used go in the bites input BEFORE Request materials (the
+   requisition locks it), so the work order uses what was really weighed, not packs x (size + 3 g).
+   **Brand** (optional, e.g. `Frupia`): its name goes in every item and the BOM code (`Peach 100gm - Frupia`,
+   `INNER POUCH - PEACH - FRUPIA - 100GM`, `BOM-002-P-100 bites to 100gm Box - Frupia`).
 5. **Bites item** (optional): when the bites are not the flavour's usual item, e.g. `Leather Bites - Peach - Frupia`.
 6. **Steps to run now**: "Only inner packaging" leaves Box packaging Pending. When the outer packing is done, open that
    work order in the Pivot browser and press **Finish open work order**: it runs the steps not done yet with the Planned

@@ -24,6 +24,8 @@ from . import engine as E
 
 DEFAULT_BASE = "BOM-002-GCZ-100 bites to 100gm Box"
 DEFAULT_BASE_SIZE = "100gm"
+DEFAULT_BASE_BRAND = "Khaso Aam"
+PACK_MACHINE = "MC-05"  # machine for the packing steps (owner: "it doesn't really matter", MC-05 for both)
 OVERFILL_G = 3          # bites per pack = pack size + 3 g (100gm box: 0.103 kg, 50gm box: 0.053 kg)
 
 
@@ -124,25 +126,57 @@ def find_existing(page, run, code: str, name: str):
     return None
 
 
-def renamer(old_fl, new_fl, base_size, size):
-    """Item/BOM name for the new flavour and size: flavour first, then size.
+def _case_like(word: str, sample: str) -> str:
+    return word.upper() if sample.isupper() else word.lower() if sample.islower() else word
+
+
+def add_brand(text: str, flavour: str, base_brand: str, brand: str) -> str:
+    """The brand's version of an item name.
+    Base brand in the name: swapped ('Peach 100gm - Khaso Aam' -> 'Peach 100gm - Frupia').
+    No brand in the name: the brand goes right after the flavour, the way the Frupia items are named:
+      'Leather Bites - Peach' -> 'Leather Bites - Peach - Frupia',
+      'INNER POUCH - PEACH 100GM' -> 'INNER POUCH - PEACH - FRUPIA - 100GM'."""
+    t = text or ""
+    if not brand or (base_brand and brand.lower() == base_brand.lower()):
+        return t
+    if base_brand and B.has_flavour(t, base_brand):
+        return B.swap(t, base_brand, brand)
+    if not flavour or not B.has_flavour(t, flavour) or B.has_flavour(t, brand):
+        return t
+    m = B._flav_re(flavour).search(t)
+    fl = m.group(0)
+    tail = t[m.end():]
+    ins = f" - {_case_like(brand, fl)}"
+    if re.match(r"\s+\d", tail):                     # a size right after the flavour: '... - FRUPIA - 100GM'
+        ins += " - "
+        tail = tail.lstrip()
+    return t[:m.end()] + ins + tail
+
+
+def renamer(old_fl, new_fl, base_size, size, base_brand="", brand=""):
+    """Item/BOM name for the new flavour, size and brand: flavour first, then size, then brand.
     'INNER POUCH - GUAVA CHILI ZING 100GM' -> 'INNER POUCH - MANGO CHILI 50GM'."""
     def f(text):
         t = text or ""
         if old_fl and new_fl and old_fl.lower() != new_fl.lower():
             t = B.swap(t, old_fl, new_fl)
-        return swap_size(t, base_size, size) if size != base_size else t
+        t = swap_size(t, base_size, size) if size != base_size else t
+        return add_brand(t, new_fl or old_fl, base_brand, brand)
     return f
 
 
-def suggest_pack_code(base_code, old_fl, new_fl, base_size, size) -> str:
-    """'BOM-002-GCZ-100 bites to 100gm Box' + Mango Chili, 50gm -> 'BOM-002-MC-50 bites to 50gm Box'."""
+def suggest_pack_code(base_code, old_fl, new_fl, base_size, size, base_brand="", brand="") -> str:
+    """'BOM-002-GCZ-100 bites to 100gm Box' + Mango Chili, 50gm -> 'BOM-002-MC-50 bites to 50gm Box';
+    + Peach, 100gm, Frupia -> 'BOM-002-P-100 bites to 100gm Box - Frupia'."""
     code = base_code
     if old_fl and new_fl and old_fl.lower() != new_fl.lower():
         code = B.suggest_code(base_code, old_fl, new_fl) or ""
         if not code:
             return ""
-    return swap_code(code, base_size, size) if size != base_size else code
+    code = swap_code(code, base_size, size) if size != base_size else code
+    if brand and brand.lower() != (base_brand or "").lower() and brand.lower() not in code.lower():
+        code = f"{code} - {brand}"
+    return code
 
 
 def ask_old_flavour(run, base, new_fl):
@@ -183,13 +217,14 @@ def make_pack_bom(page, run, req):
             new_fl = old_fl = ""                     # same flavour: only the size changes
         else:
             run.log(f"replacing flavour '{old_fl}' with '{new_fl}'")
-    if not new_fl and size == base_size:
+    if not new_fl and size == base_size and not (req.get("brand") or "").strip():
         run.stopped = f"same flavour and same size as the base BOM: use {base['code']} itself"
         raise E.Quit()
-    rename = renamer(old_fl, new_fl, base_size, size)
-    what = " ".join(x for x in (new_fl, size) if x)
+    brand, base_brand = (req.get("brand") or "").strip(), (req.get("base_brand") or DEFAULT_BASE_BRAND).strip()
+    rename = renamer(old_fl, new_fl, base_size, size, base_brand, brand)
+    what = " ".join(x for x in (new_fl, brand, size) if x)
 
-    code = ask_code(run, suggest_pack_code(base["code"], old_fl, new_fl, base_size, size), req.get("code") or "")
+    code = ask_code(run, suggest_pack_code(base["code"], old_fl, new_fl, base_size, size, base_brand, brand), req.get("code") or "")
     name = rename(base["name"])
     if code.lower() == base["code"].lower():
         run.stopped = f"the new code is the base code {base['code']}: give a new code"
@@ -220,6 +255,13 @@ def make_pack_bom(page, run, req):
         run.warnings.append(f"production item '{old_item}' shows neither the flavour nor {base_size}: left as it is")
     code_box.fill(code)
     name_box.fill(name)
+    try:                                   # packing BOMs are for 1 pack: the work order's Planned qty = packs made
+        bq = page.get_by_label("Base qty", exact=True).first
+        if B.to_number(bq.input_value()) != 1:
+            bq.fill("1")
+            run.log("Base qty set to 1")
+    except Exception as e:
+        run.warnings.append(f"could not check the Base qty (should be 1): {e}")
     active = page.get_by_label("Active", exact=True).first
     if not active.is_checked():
         active.check()
@@ -323,7 +365,33 @@ def ask_packed(run, size, given=""):
     return E.D(B.fmt_qty(q), "packed quantity")
 
 
-def packing_ops(page, qty, steps="all"):
+def ask_bites_used(run, qty, size, given=""):
+    """The kg of bites ACTUALLY used for the inner packaging (weighed), not the BOM's packs x (size + 3 g): it goes in
+    the bites input before Request materials, because the requisition locks that field."""
+    try:
+        by_bom = E.D(B.fmt_qty(round(float(qty) * float(bites_qty(size, "KGs")), 3)), "by the BOM")
+    except Exception:
+        by_bom = None
+    q = B.to_number(given) if str(given or "").strip() else None
+    while q is None or q <= 0:
+        a = run.io.ask("text", f"How many kg of bites were ACTUALLY used for these {E.fmt(qty)} packs?"
+                       + (f" (by the BOM it would be {E.fmt(by_bom)} kg)" if by_bom else ""),
+                       [("q", "Stop here")], allow_text=True, placeholder="e.g. 147", default="")
+        if a == "q":
+            run.stopped = "you stopped at the bites used"
+            raise E.Quit()
+        q = B.to_number(a)
+        if q is None or q <= 0:
+            run.log(f"'{a}' is not a quantity: asking again")
+    return E.D(B.fmt_qty(q), "bites used (kg)")
+
+
+def bites_input(kg):
+    """For the engine: the bites row (weighed, named bites/leather) gets the kg actually used, the rest stays."""
+    return (lambda item, unit: kg if is_bites(item, unit or "kg", "") else None) if kg else None
+
+
+def packing_ops(page, qty, steps="all", machine=PACK_MACHINE, bites_kg=None):
     """The steps Pivot shows on the released work order (Inner packaging, Box packaging), each with the packed
     quantity as its output: one pouch per box, so every step makes as many as were packed."""
     ops = []
@@ -332,14 +400,15 @@ def packing_ops(page, qty, steps="all"):
     for n, (name, optional) in enumerate(E.page_process_names(page)):
         code = codes[n].group(0) if n < len(codes) and codes[n] else f"OP-{n:02d}"
         ops.append(dict(key=E.slug(name), code=code, name=name, optional=optional, action="run", value=qty,
-                        source="packed quantity", by_item=None, machine=None))
+                        source="packed quantity", by_item=None, machine=machine or None,
+                        inputs=bites_input(bites_kg) if re.search(r"inner", name, re.I) else None))
     if steps == "inner":                    # outer packing not done yet: only the inner packaging step(s)
         ops = [o for o in ops if re.search(r"inner", o["name"], re.I)]
     return ops
 
 
 def run_steps(page, run, plan, steps):
-    plan["ops"] = packing_ops(page, plan["qty"], steps)
+    plan["ops"] = packing_ops(page, plan["qty"], steps, bites_kg=plan.get("bites_kg"))
     if not plan["ops"]:
         run.manual(page, "pack_no_ops", "The work order shows no packing steps to run. Do them yourself.")
         return
@@ -348,11 +417,11 @@ def run_steps(page, run, plan, steps):
     E.operations(page, run, plan)
 
 
-def make_work_order(page, run, args, bom, qty, date, steps="all"):
+def make_work_order(page, run, args, bom, qty, date, steps="all", bites_kg=None):
     """Step 5: header (item, BOM, qty, date, locations), Save > Submit > Approve > Release, then every step on the
     work order (Inner packaging, Box packaging) like the other work orders, with the packed quantity as output."""
     plan = dict(item=(bom["item"] or "").strip(), bom=bom["code"], qty=qty, date=date, ops=[], drums=None,
-                notes=[], warnings=[], qty_note="")
+                notes=[], warnings=[], qty_note="", bites_kg=bites_kg)
     run.plan = plan                                    # for the calendar, also when the run stops half way
     if not plan["item"]:
         run.manual(page, "pack_item", f"I do not know the production item of BOM {bom['code']}. Continue to stop.")
@@ -363,7 +432,8 @@ def make_work_order(page, run, args, bom, qty, date, steps="all"):
     run.log("Header as it is on screen: " + "; ".join(f"{k} = {v}" for k, v in shown.items()))
     run.ok("work order header")
     if not run.confirm(f"Work order header correct?\nItem {plan['item']}\nBOM {bom['code']}\nPlanned qty {E.fmt(qty)}\n"
-                       f"Date {date.isoformat()}\nNext: Save > Submit > Approve > Release, then the packing steps."):
+                       f"Date {date.isoformat()}\n"
+                       + (f"Bites used {E.fmt(bites_kg)} kg\n" if bites_kg else "") + f"Next: Save > Submit > Approve > Release, then the packing steps."):
         run.stopped = "you did not approve the work order header (it is not saved)"
         raise E.Quit()
     E.lifecycle(page, run)
@@ -391,7 +461,9 @@ def run_packing(page, args, req, auto, io=None):
         qty = ask_packed(run, " ".join(x for x in (flavour, size) if x), req.get("qty"))
         run.log(f"packed: {E.fmt(qty)}")
         steps = "inner" if req.get("steps") == "inner" else "all"
-        make_work_order(page, run, args, bom, qty, date, steps)
+        kg = ask_bites_used(run, qty, size, req.get("bites_kg"))
+        run.log(f"bites used: {E.fmt(kg)} kg")
+        make_work_order(page, run, args, bom, qty, date, steps, kg)
         if not run.stopped:
             run.stopped = (f"finished: {'made' if bom['created'] else 'used existing'} BOM {bom['code']}, work order "
                            f"{run.docno} for {E.fmt(qty)} on {date.isoformat()}"
@@ -430,7 +502,9 @@ def finish_open(page, args, req, auto, io=None):
         given = str(req.get("qty") or "").strip()
         if given or not qty:
             qty = ask_packed(run, "the remaining steps", given)
-        plan = dict(item="", bom=E.bom_text(page), qty=qty, date=None, ops=[], drums=None, notes=[], warnings=[], qty_note="")
+        kg = B.to_number(str(req.get("bites_kg") or "").strip() or "x")
+        plan = dict(item="", bom=E.bom_text(page), qty=qty, date=None, ops=[], drums=None, notes=[], warnings=[], qty_note="",
+                    bites_kg=E.D(B.fmt_qty(kg), "bites used (kg)") if kg else None)
         run.plan = plan
         run.log(f"{run.docno}: output for each step {E.fmt(qty)}")
         if not given and not run.confirm(f"{run.docno}: enter {E.fmt(qty)} (the Planned qty) as the output of every step "
