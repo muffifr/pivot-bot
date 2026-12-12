@@ -147,13 +147,15 @@ Makes items on Pivot's Items page (`/items`, set in Settings) with **Add item**,
    (`BOM-002-GCZ-100 bites to 100gm Box` -> `BOM-002-MC-50 bites to 50gm Box`); you confirm or type another.
    It **checks Pivot first**: if a BOM with that code or name exists, it is used and nothing new is made.
 3. Otherwise it duplicates the base BOM and puts the new flavour and size in every item name (bites, inner pouch, outer
-   box, production item); not found exactly, you pick. New size: the bites become size + 3 g (50gm: 0.053 kg), and it
+   box, production item). Items Pivot does not have yet are made first (you confirm): each is a copy of the item it
+   replaces (same Type, Category, Unit; a category named after the old flavour gets the new one). New size: the bites become size + 3 g (50gm: 0.053 kg), and it
    asks the reel and glue quantities (suggested by weight). Code, Name, **Active**, **Save**, **Update cost**.
 4. It asks how much was packed (unless you typed it) and **how many kg of bites were actually used** (unless you typed
    it), makes the work order for that BOM, quantity and date (Planned qty = packs; the BOM is for 1 pack), Save,
    Submit, Approve, Release, then runs **Inner packaging** and **Box packaging** on **MC-05** like any work order, with
    the packed quantity as the output of each. The bites used go in the bites input BEFORE Request materials (the
    requisition locks it), so the work order uses what was really weighed, not packs x (size + 3 g).
+   If Pivot has not issued the materials yet, the bot waits (Start run only shows once the store has issued them).
    **Brand** (optional, e.g. `Frupia`): its name goes in every item and the BOM code (`Peach 100gm - Frupia`,
    `INNER POUCH - PEACH - FRUPIA - 100GM`, `BOM-002-P-100 bites to 100gm Box - Frupia`).
 5. **Bites item** (optional): when the bites are not the flavour's usual item, e.g. `Leather Bites - Peach - Frupia`.

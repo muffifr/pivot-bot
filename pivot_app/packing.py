@@ -21,6 +21,7 @@ import re
 
 from . import boms as B
 from . import engine as E
+from . import items as I
 
 DEFAULT_BASE = "BOM-002-GCZ-100 bites to 100gm Box"
 DEFAULT_BASE_SIZE = "100gm"
@@ -203,6 +204,56 @@ def ask_code(run, sug, typed=""):
     return sug if a == "ok" else a.strip()
 
 
+def planned_swaps(page, base, rename, req, old_fl):
+    """[(old item, new item, unit)] that the copied BOM will need: the production item and every component whose name
+    changes (flavour, size, brand, or the bites item given). Read from the open copy form."""
+    out, seen = [], set()
+
+    def add(old, new, unit):
+        if new and new.lower() != old.lower() and new.lower() not in seen:
+            seen.add(new.lower())
+            out.append((old, new, unit))
+    item = B.comp_name(base["item"] or "")
+    add(item, rename(item), "")
+    for sec in B.scan(page):
+        for r in sec["rows"]:
+            nm = B.comp_name(r["comp"])
+            want = B.comp_name(req["bites"]) if req.get("bites") and is_bites(nm, r["unit"], old_fl) else rename(nm)
+            add(nm, want, r["unit"])
+    return out
+
+
+def ensure_items(page, run, req, pairs, old_fl, new_fl):
+    """Items the new BOM needs that Pivot does not have yet (e.g. 'Peach 100gm - Frupia', 'INNER POUCH - PEACH - FRUPIA -
+    100GM', 'Outer Box Peach 100gm - Frupia'): made by copying the Type, Category and Unit of the item each replaces
+    (a category named after the old flavour gets the new one). You confirm first."""
+    I.open_items_page(page, run, req.get("items_url") or I.DEFAULT_ITEMS_URL)
+    missing = []
+    for old, new, unit in pairs:
+        E.check_stop()
+        if I.find_existing(page, run, new) is False:
+            missing.append((old, new, unit))
+        else:
+            run.ok("item exists", new)
+    if not missing:
+        return
+    a = run.io.ask("choice", "Pivot does not have these items yet:\n" + "\n".join(f"  {n}   (copy of {o})" for o, n, _ in missing)
+                   + "\nCreate them now, with the type, category and unit of the item each replaces?",
+                   [("make", f"Create the {len(missing)} item(s)"), ("skip", "Do not create: I pick the items myself"),
+                    ("q", "Stop here")])
+    if a == "q":
+        run.stopped = "you stopped at the missing items"
+        raise E.Quit()
+    if a == "skip":
+        run.warnings.append("missing items not created: " + ", ".join(n for _, n, _ in missing))
+        return
+    fix = (lambda c: B.swap(c, old_fl, new_fl) if old_fl and new_fl and B.has_flavour(c, old_fl) else c)
+    for old, new, unit in missing:
+        E.check_stop()
+        d = I.copy_item(page, run, old, new, fix, unit)
+        run.ok("item created", f"{new}  |  {d['type']}  |  {d['category']}  |  {d['unit']}")
+
+
 def make_pack_bom(page, run, req):
     """Steps 1-3. Returns {code, name, item, created}."""
     size, base_size = req["size"], req["base_size"]
@@ -239,6 +290,13 @@ def make_pack_bom(page, run, req):
     run.log(f"no BOM {code} in Pivot yet: making it from {base['code']}")
     B.find_base(page, run, base["code"])
     B.duplicate(page, run, base)
+    pairs = planned_swaps(page, base, rename, req, old_fl)
+    if pairs:                         # make the items it needs first (leaving the unsaved copy), then copy the BOM again
+        run.log("items the new BOM needs: " + "; ".join(f"{o} -> {n}" for o, n, _ in pairs))
+        ensure_items(page, run, req, pairs, old_fl, new_fl)
+        B.open_boms(page, run, req.get("boms_url") or B.DEFAULT_BOMS_URL)
+        B.find_base(page, run, base["code"])
+        B.duplicate(page, run, base)
 
     # ---- header
     code_box = page.get_by_label("Code", exact=True).first
@@ -457,7 +515,8 @@ def run_packing(page, args, req, auto, io=None):
     run.log(f"Packing: {flavour or 'same flavour'} {size} from base '{base}' ({base_size}), work order date {date.isoformat()}")
     try:
         bom = make_pack_bom(page, run, dict(req, size=size, base_size=base_size, base=base, flavour=flavour,
-                                            boms_url=getattr(args, "boms_url", "")))
+                                            boms_url=getattr(args, "boms_url", ""),
+                                            items_url=getattr(args, "items_url", "")))
         qty = ask_packed(run, " ".join(x for x in (flavour, size) if x), req.get("qty"))
         run.log(f"packed: {E.fmt(qty)}")
         steps = "inner" if req.get("steps") == "inner" else "all"

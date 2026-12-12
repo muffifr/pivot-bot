@@ -1231,7 +1231,7 @@ def run_operation(page, run, op, prev):
         t0 = time.time()
         waited = False
         while not start_run().is_visible():
-            run.alert("materials", f"{run.docno} {op['code']} {op['name']}: materials not approved yet")
+            run.alert("materials", f"{run.docno} {op['code']} {op['name']}: materials not approved/issued yet")
             if req().is_visible():
                 req().click()
                 confirm_dialog(page, run, f"request_{op['key']}", wait=3)
@@ -1246,13 +1246,13 @@ def run_operation(page, run, op, prev):
                     run.stopped = (f"materials for {op['code']} {op['name']} not approved after "
                                    f"{limit / 60:.0f} minutes. Use resume once they are.")
                     raise Quit()
-                run.log(f"{run.docno} {op['code']} {op['name']}: waiting for materials approval "
+                run.log(f"{run.docno} {op['code']} {op['name']}: waiting for materials to be approved and issued "
                         f"({int((time.time() - t0) / 60)} min so far; checking again in {every:.0f}s)")
                 until(lambda: start_run().is_visible(), every, 1.0)
                 continue
-            ans = run.io.ask("manual", f"{run.docno} {op['code']} {op['name']}: WAITING FOR MATERIALS TO BE APPROVED. "
-                             f"Continue once they are approved.",
-                             [("done", "Materials approved, continue"), ("q", "Stop here (resume later)")])
+            ans = run.io.ask("manual", f"{run.docno} {op['code']} {op['name']}: WAITING FOR MATERIALS TO BE APPROVED AND ISSUED "
+                             f"(Start run shows only once the store has issued every input). Continue once they are.",
+                             [("done", "Materials issued, continue"), ("q", "Stop here (resume later)")])
             if ans == "q":
                 run.stopped = f"waiting for materials approval at {op['code']} {op['name']}"
                 raise Quit()
