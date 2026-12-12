@@ -27,6 +27,7 @@ DEFAULT_BASE = "BOM-002-GCZ-100 bites to 100gm Box"
 DEFAULT_BASE_SIZE = "100gm"
 DEFAULT_BASE_BRAND = "Khaso Aam"
 PACK_MACHINE = "MC-05"  # machine for the packing steps (owner: "it doesn't really matter", MC-05 for both)
+REEL_G = {40: 3, 50: 3, 80: 4, 100: 5}   # owner: grams of packing reel per pouch, by pack size in grams
 OVERFILL_G = 3          # bites per pack = pack size + 3 g (100gm box: 0.103 kg, 50gm box: 0.053 kg)
 
 
@@ -88,6 +89,20 @@ def suggest_qty(qty: str, old: str, new: str) -> str:
     if q is None or grams(on, ou) == 0:
         return ""
     return B.fmt_qty(round(q * grams(nn, nu) / grams(on, ou), 6))
+
+
+def is_reel(name: str, unit: str) -> bool:
+    u = (unit or "").strip().lower()
+    return bool(re.search(r"\breel\b", name or "", re.I)) and (u.startswith("kg") or u in ("g", "gm", "gms", "grams"))
+
+
+def reel_qty(size: str, unit: str) -> str:
+    """Reel in one pack from REEL_G (80gm, KGs -> '0.004'). '' for a size the owner gave no figure for."""
+    n, u = parse_size(size)
+    g = REEL_G.get(int(round(float(n) * (1000 if u == "kg" else 1))))
+    if g is None:
+        return ""
+    return B.fmt_qty(round(g / 1000, 6) if (unit or "").strip().lower().startswith("kg") else g)
 
 
 def bites_qty(size: str, unit: str) -> str:
@@ -343,6 +358,11 @@ def make_pack_bom(page, run, req):
                 if B.to_number(q) == B.to_number(r["qty"]):
                     q = None
                 run.log(f"{nm}: {size} + {OVERFILL_G} g = {bites_qty(size, r['unit'])} {r['unit']} (base: {r['qty']})")
+            elif ask_q and is_reel(nm, r["unit"]) and reel_qty(size, r["unit"]):
+                q = reel_qty(size, r["unit"])
+                run.log(f"{nm}: {size} uses {q} {r['unit']} of reel per pack (base: {r['qty']})")
+                if B.to_number(q) == B.to_number(r["qty"]):
+                    q = None
             elif ask_q:
                 sug = suggest_qty(r["qty"], base_size, size)
                 a = run.io.ask("text", f"{s['header']}: quantity of {want if swap_it else nm} ({r['unit']}) in the {size} BOM?\n"
