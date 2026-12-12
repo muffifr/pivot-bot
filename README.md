@@ -152,6 +152,10 @@ Makes items on Pivot's Items page (`/items`, set in Settings) with **Add item**,
 4. It asks how much was packed (unless you typed it), makes the work order for that BOM, quantity and date
    (Save, Submit, Approve, Release), then runs **Inner packaging** and **Box packaging** like any work order, with the
    packed quantity as the output of each.
+5. **Bites item** (optional): when the bites are not the flavour's usual item, e.g. `Leather Bites - Peach - Frupia`.
+6. **Steps to run now**: "Only inner packaging" leaves Box packaging Pending. When the outer packing is done, open that
+   work order in the Pivot browser and press **Finish open work order**: it runs the steps not done yet with the Planned
+   qty as output (you confirm the number).
 
 ## The Pivot browser (own window, or inside the app)
 By default **Open Pivot browser** opens a normal, maximized browser window, like any program.

@@ -1108,7 +1108,13 @@ def api_packing_run(q, body):
     if not CORE.alive() or not CORE.state["browser"]:
         return {"ok": False, "error": "Open the Pivot browser first."}
     from . import packing as P
-    req = {k: str(body.get(k) or "").strip() for k in ("flavour", "size", "base", "base_size", "code", "qty", "date")}
+    if body.get("finish"):                          # finish the packing work order open in the Pivot browser
+        q = str(body.get("qty") or "").strip()
+        if q and (P.B.to_number(q) or 0) <= 0:
+            return {"ok": False, "error": f"Packed quantity '{q}' is not a number above 0"}
+        CORE.send({"cmd": "packing", "req": {"finish": True, "qty": q}, "auto": bool(body.get("auto")), "settings": load_settings()})
+        return {"ok": True}
+    req = {k: str(body.get(k) or "").strip() for k in ("flavour", "size", "base", "base_size", "code", "qty", "date", "bites", "steps")}
     try:
         req["base_size"] = P.nice_size(req["base_size"] or P.DEFAULT_BASE_SIZE)
         req["size"] = P.nice_size(req["size"] or req["base_size"])

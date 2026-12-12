@@ -550,10 +550,13 @@ def packing(msg):
     E.LIVE["auto"] = auto
     E.STOP.clear()
     send(type="job", state="running", mode="pack", auto=auto)
-    run = P.run_packing(E.live_page(STATE["ctx"]), args, msg.get("req") or {}, auto, io=JsonIO())
+    req = msg.get("req") or {}
+    page = E.live_page(STATE["ctx"])
+    run = (P.finish_open(page, args, req, auto, io=JsonIO()) if req.get("finish")
+           else P.run_packing(page, args, req, auto, io=JsonIO()))
     plan = getattr(run, "plan", None)
     try:
-        if plan and str(run.docno).startswith("WO-"):
+        if plan and plan.get("date") and str(run.docno).startswith("WO-"):
             import re as _re
             st = _re.sub(r"^\s*Status\s*", "", E.read_field(E.live_page(STATE["ctx"]), "Status"), flags=_re.I).strip()
             send(type="sync_rows", source="bot", rows=[{"doc": run.docno, "date": plan["date"].isoformat(), "item": plan["item"],

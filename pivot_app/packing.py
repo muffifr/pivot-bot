@@ -231,6 +231,8 @@ def make_pack_bom(page, run, req):
         for r in s["rows"]:
             nm = B.comp_name(r["comp"])
             want = rename(nm)
+            if req.get("bites") and is_bites(nm, r["unit"], old_fl):     # e.g. the Frupia bites instead of the usual
+                want = B.comp_name(req["bites"])
             swap_it = want.lower() != nm.lower()
             ask_q = size != base_size and r["role"].lower().startswith("input") and not has_size(nm, base_size)
             if not (swap_it or ask_q):
@@ -321,7 +323,7 @@ def ask_packed(run, size, given=""):
     return E.D(B.fmt_qty(q), "packed quantity")
 
 
-def packing_ops(page, qty):
+def packing_ops(page, qty, steps="all"):
     """The steps Pivot shows on the released work order (Inner packaging, Box packaging), each with the packed
     quantity as its output: one pouch per box, so every step makes as many as were packed."""
     ops = []
@@ -331,10 +333,22 @@ def packing_ops(page, qty):
         code = codes[n].group(0) if n < len(codes) and codes[n] else f"OP-{n:02d}"
         ops.append(dict(key=E.slug(name), code=code, name=name, optional=optional, action="run", value=qty,
                         source="packed quantity", by_item=None, machine=None))
+    if steps == "inner":                    # outer packing not done yet: only the inner packaging step(s)
+        ops = [o for o in ops if re.search(r"inner", o["name"], re.I)]
     return ops
 
 
-def make_work_order(page, run, args, bom, qty, date):
+def run_steps(page, run, plan, steps):
+    plan["ops"] = packing_ops(page, plan["qty"], steps)
+    if not plan["ops"]:
+        run.manual(page, "pack_no_ops", "The work order shows no packing steps to run. Do them yourself.")
+        return
+    run.log("steps: " + ", ".join(f"{o['code']} {o['name']} = {E.fmt(plan['qty'])}" for o in plan["ops"])
+            + ("  (inner packaging only: the box packaging stays Pending)" if steps == "inner" else ""))
+    E.operations(page, run, plan)
+
+
+def make_work_order(page, run, args, bom, qty, date, steps="all"):
     """Step 5: header (item, BOM, qty, date, locations), Save > Submit > Approve > Release, then every step on the
     work order (Inner packaging, Box packaging) like the other work orders, with the packed quantity as output."""
     plan = dict(item=(bom["item"] or "").strip(), bom=bom["code"], qty=qty, date=date, ops=[], drums=None,
@@ -353,12 +367,7 @@ def make_work_order(page, run, args, bom, qty, date):
         run.stopped = "you did not approve the work order header (it is not saved)"
         raise E.Quit()
     E.lifecycle(page, run)
-    plan["ops"] = packing_ops(page, qty)
-    if not plan["ops"]:
-        run.manual(page, "pack_no_ops", "The released work order shows no steps. Do the packing steps yourself.")
-        return plan
-    run.log("steps: " + ", ".join(f"{o['code']} {o['name']} = {E.fmt(qty)}" for o in plan["ops"]))
-    E.operations(page, run, plan)
+    run_steps(page, run, plan, steps)
     return plan
 
 
@@ -381,16 +390,62 @@ def run_packing(page, args, req, auto, io=None):
                                             boms_url=getattr(args, "boms_url", "")))
         qty = ask_packed(run, " ".join(x for x in (flavour, size) if x), req.get("qty"))
         run.log(f"packed: {E.fmt(qty)}")
-        make_work_order(page, run, args, bom, qty, date)
+        steps = "inner" if req.get("steps") == "inner" else "all"
+        make_work_order(page, run, args, bom, qty, date, steps)
         if not run.stopped:
             run.stopped = (f"finished: {'made' if bom['created'] else 'used existing'} BOM {bom['code']}, work order "
-                           f"{run.docno} for {E.fmt(qty)} on {date.isoformat()}")
+                           f"{run.docno} for {E.fmt(qty)} on {date.isoformat()}"
+                           + (" (box packaging left Pending: finish it later on the Packing tab)" if steps == "inner" else ""))
     except E.Quit as e:
         if isinstance(e, E.Stopped) and not run.stopped:
             run.stopped = "stopped by you (Stop button)"
     except Exception as e:
         try:
             run.debug(page, "packing_error")
+        except Exception:
+            pass
+        run.stopped = f"unexpected error: {type(e).__name__}: {e}"
+    if getattr(run, "plan", None):
+        E.report(run, run.plan)
+    run.log(f"Stopped because: {run.stopped}")
+    return run
+
+
+def finish_open(page, args, req, auto, io=None):
+    """'Finish the open packing work order': the work order open in the Pivot browser (released, e.g. inner packaging
+    done earlier); runs every step that is not Completed yet with the packed quantity as output."""
+    run = E.Run(args, auto, io)
+    run.log("Packing: finishing the open work order")
+    try:
+        if not E.until(lambda: page.get_by_role("button", name=re.compile(r"OP-\d+")).count() > 0, 8):
+            run.stopped = "no steps on this page: open the RELEASED packing work order in the Pivot browser first"
+            raise E.Quit()
+        m = re.search(r"WO-\d{4}-\d+", page.inner_text("body"))
+        run.docno = m.group(0) if m else run.docno
+        qty = None
+        try:
+            qty = E.to_dec(page.get_by_label("Planned qty", exact=True).first.input_value(timeout=3000))
+        except Exception:
+            pass
+        given = str(req.get("qty") or "").strip()
+        if given or not qty:
+            qty = ask_packed(run, "the remaining steps", given)
+        plan = dict(item="", bom=E.bom_text(page), qty=qty, date=None, ops=[], drums=None, notes=[], warnings=[], qty_note="")
+        run.plan = plan
+        run.log(f"{run.docno}: output for each step {E.fmt(qty)}")
+        if not given and not run.confirm(f"{run.docno}: enter {E.fmt(qty)} (the Planned qty) as the output of every step "
+                                         f"that is not done yet?"):
+            qty = ask_packed(run, "the remaining steps")
+            plan["qty"] = qty
+        run_steps(page, run, plan, "all")
+        if not run.stopped:
+            run.stopped = f"finished: work order {run.docno} packing steps done ({E.fmt(qty)})"
+    except E.Quit as e:
+        if isinstance(e, E.Stopped) and not run.stopped:
+            run.stopped = "stopped by you (Stop button)"
+    except Exception as e:
+        try:
+            run.debug(page, "packing_finish_error")
         except Exception:
             pass
         run.stopped = f"unexpected error: {type(e).__name__}: {e}"
