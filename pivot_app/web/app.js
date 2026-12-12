@@ -25,6 +25,7 @@ const ICONS = {
   keys: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
   globe: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
   boms: '<path d="M4 4h6v6H4z"/><path d="M14 5h6M14 9h4M4 14h6v6H4z"/><path d="M14 15h6M14 19h4"/>',
+  box: '<path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4M12 11v10"/><path d="M7.5 5l9 4"/>',
   items: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
   flow: '<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="9" y="15" width="6" height="6" rx="1"/><path d="M9 6h6M6 9v3a3 3 0 0 0 3 3M18 9v3a3 3 0 0 1-3 3"/>',
   rules: '<rect x="1" y="5" width="22" height="14" rx="7"/><circle cx="16" cy="12" r="3"/>',
@@ -55,7 +56,7 @@ function svg(name) {
 const SIDE_GROUPS = [
   { title: '', ids: ['home', 'pivot', 'run', 'history'] },
   { title: 'Work orders', ids: ['new', 'calendar', 'templates'] },
-  { title: 'Make in Pivot', ids: ['items', 'boms'] },
+  { title: 'Make in Pivot', ids: ['items', 'boms', 'packing'] },
   { title: 'More', ids: [] },
   { title: 'Setup', ids: ['processes', 'rules', 'settings', 'updates'], fold: true },
 ];
@@ -197,12 +198,12 @@ App.on('alert', ev => {
   Sound.play();
 });
 /* ---------- keyboard shortcuts ---------- */
-const START_BTN = { new: '#btn-start', items: '#items-start', boms: '#bom-start', calendar: '#cal-sync' };
+const START_BTN = { new: '#btn-start', items: '#items-start', boms: '#bom-start', packing: '#pack-start', calendar: '#cal-sync' };
 const activeTab = () => Object.keys(App.tabs).find(k => App.tabs[k].view.classList.contains('active'));
 const sideOrder = () => [...document.querySelectorAll('#tabs .side-list > button')].map(b => Object.keys(App.tabs).find(k => App.tabs[k].btn === b)).filter(Boolean);
 function showKeys() {
   const order = sideOrder().slice(0, 9).map((id, i) => `Alt+${i + 1}   ${App.tabs[id].title}`).join('\n');
-  App.confirm('Keyboard shortcuts', `Ctrl+Enter   Start (on New work order, Items, BOMs; Sync on Calendar)\nEsc          Stop the run (asks first)\n\nIn a question from the bot: 1-9 picks a numbered answer, Enter the first answer, Esc = later\nCtrl+/       this list\n\n${order}\n\nIn the Pivot tab your keys go to Pivot: click outside the picture first.`, 'OK');
+  App.confirm('Keyboard shortcuts', `Ctrl+Enter   Start (on New work order, Items, BOMs, Packing; Sync on Calendar)\nEsc          Stop the run (asks first)\n\nIn a question from the bot: 1-9 picks a numbered answer, Enter the first answer, Esc = later\nCtrl+/       this list\n\n${order}\n\nIn the Pivot tab your keys go to Pivot: click outside the picture first.`, 'OK');
 }
 document.addEventListener('keydown', e => {
   if (e.target.closest && e.target.closest('.pv-stage')) return;                 // typing into Pivot
@@ -311,7 +312,7 @@ App.tidyHints = root => {                     // long help text: first sentence 
 };
 
 /* ---------- run bar: what is going on, on every tab ---------- */
-const JOB_NAMES = { new: 'New work order', resume: 'Resuming a work order', items: 'Creating items', bom: 'Making a BOM', undo: 'Deleting items (undo)', rename: 'Renaming items' };
+const JOB_NAMES = { new: 'New work order', resume: 'Resuming a work order', items: 'Creating items', bom: 'Making a BOM', pack: 'Packing', undo: 'Deleting items (undo)', rename: 'Renaming items' };
 App.job = { mode: '', last: '', sync: '' };
 App.on('job', ev => { if (ev.state === 'running') App.job = { mode: ev.mode || 'new', last: '', sync: App.job.sync }; drawRunbar(); });
 App.on('log', ev => { const l = (ev.line || '').replace(/^\[[\d:]+\]\s*/, '').trim(); if (l && App.state.job === 'running') { App.job.last = l; drawRunbar(); } });
@@ -653,7 +654,7 @@ App.addTab({ id: 'templates', title: 'Templates', render(view) {
 App.addTab({ id: 'history', title: 'History', render(view) {
   const list = h('div', { class: 'list' }), logv = h('pre', { class: 'logview', style: 'display:none' });
   view.append(h('div', { class: 'card' }, h('h3', {}, 'Past runs', h('small', {}, 'each run saves a log and debug files')), h('div', { style: 'margin-bottom:8px' }, h('button', { class: 'btn small', onclick: () => App.api('/api/open_folder', {}) }, 'Open data folder')), list, logv));
-  const KINDS = { wo: 'Work order', items: 'Items', bom: 'BOM', sync: 'Sync', snapshot: 'Snapshot', rename: 'Rename', undo: 'Undo' };
+  const KINDS = { wo: 'Work order', items: 'Items', bom: 'BOM', pack: 'Packing', sync: 'Sync', snapshot: 'Snapshot', rename: 'Rename', undo: 'Undo' };
   let filt = '', runs = [], query = '', qt;
   const chips = h('div', { class: 'toolbar', style: 'margin:4px 0 6px' });
   const search = h('input', { type: 'search', id: 'history-search', placeholder: 'Search the logs: work order, item, BOM, flavour, error...', style: 'width:100%;margin:6px 0 2px' });
