@@ -148,8 +148,8 @@ Makes items on Pivot's Items page (`/items`, set in Settings) with **Add item**,
    It **checks Pivot first**: if a BOM with that code or name exists, it is used and nothing new is made.
 3. Otherwise it duplicates the base BOM and puts the new flavour and size in every item name (bites, inner pouch, outer
    box, production item). Items Pivot does not have yet are made first (you confirm): each is a copy of the item it
-   replaces (same Type, Category, Unit; a category named after the old flavour gets the new one). New size: the bites become size + 3 g (50gm: 0.053 kg), and it
-   the reel per pack (40gm 3 g, 50gm 3 g, 80gm 4 g, 100gm 5 g; other sizes asked), and asks the glue (suggested by weight). Code, Name, **Active**, **Save**, **Update cost**.
+   replaces (same Type, Category, Unit; a category named after the old flavour gets the new one). New size: the bites become size + 3 g (50gm: 0.053 kg), the
+   reel per pack (40gm 3 g, 50gm 3 g, 80gm 4 g, 100gm 5 g; other sizes asked), and asks the glue (suggested by weight). Code, Name, **Active**, **Save**, **Update cost**.
 4. It asks how much was packed (unless you typed it) and **how many kg of bites were actually used** (unless you typed
    it), makes the work order for that BOM, quantity and date (Planned qty = packs; the BOM is for 1 pack), Save,
    Submit, Approve, Release, then runs **Inner packaging** and **Box packaging** on **MC-05** like any work order, with
