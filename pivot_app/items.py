@@ -249,6 +249,55 @@ def create_one(page, run, it):
         E.until(lambda: not dlg.is_visible(), 5)
 
 
+def item_details(page, run, name):
+    """{type, category, unit} of the item named exactly `name`, read from the Items list (search first). Values the list
+    does not show are ''. None if the item is not there."""
+    box = _search_box(page)
+    if box is not None:
+        _search_for(page, run, box, name)
+    want = re.sub(r"\s+", " ", name).strip().lower()
+    got = None
+    for t in page.evaluate(_TABLES_JS):
+        hdr = [h.strip().lower() for h in t["headers"]]
+        if "name" not in hdr:
+            continue
+        ni = hdr.index("name")
+        col = lambda rx: next((i for i, h in enumerate(hdr) if re.search(rx, h)), None)
+        ti, ci, ui = col(r"^(item\s*)?type"), col(r"categ"), col(r"^(unit|uom)")
+        for r in t["rows"]:
+            if len(r) > ni and re.sub(r"\s+", " ", r[ni]).strip().lower() == want:
+                cell = lambda i: r[i].strip() if i is not None and i < len(r) else ""
+                got = {"type": cell(ti), "category": cell(ci), "unit": cell(ui)}
+                break
+        if got:
+            break
+    if box is not None:
+        box.fill("")
+        E.nap(0.4)
+    return got
+
+
+def copy_item(page, run, sibling, new_name, fix_category=None, unit=""):
+    """Create `new_name` with the Type, Category and Unit of the existing item `sibling` (the one it replaces in a
+    copied BOM). fix_category(category) may change the category (e.g. the old flavour -> the new one). Missing values
+    are asked."""
+    d = item_details(page, run, sibling) or {"type": "", "category": "", "unit": ""}
+    if not d["unit"]:
+        d["unit"] = unit
+    if fix_category and d["category"]:
+        d["category"] = fix_category(d["category"])
+    for key, what in (("type", "Type (e.g. Semi-Finished Goods)"), ("category", "Category"), ("unit", "Unit (e.g. PCs, KGs)")):
+        if not d[key]:
+            a = run.io.ask("text", f"New item '{new_name}': the Items list does not show the {key} of '{sibling}'. {what}?",
+                           [("q", "Stop here")], allow_text=True, placeholder=what, default="")
+            if a == "q":
+                run.stopped = f"you stopped at the {key} of {new_name}"
+                raise E.Quit()
+            d[key] = a.strip()
+    create_one(page, run, {"name": new_name, **d})
+    return d
+
+
 def create_items(page, args, items, auto, io=None):
     """Create the given items one by one. Returns the Run (results: [{name, result}])."""
     run = E.Run(args, auto, io)

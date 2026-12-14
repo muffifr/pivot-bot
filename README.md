@@ -139,6 +139,30 @@ Makes items on Pivot's Items page (`/items`, set in Settings) with **Add item**,
 - New BOM for Peach: the pulp line gets the 100kg item and twice the quantity. A BOM copied from Peach to another flavour
   gets the usual item back and half the quantity. Each change is listed in the run's notes.
 
+## Packing (Packing tab)
+1. Type the **flavour** (e.g. `Mango Chili`), the **pack size** (e.g. `50gm`, blank = 100gm) and the **date it was packed**
+   (today by default). Optional: how much was packed and the new BOM code. The base BOM is
+   **BOM-002-GCZ-100 bites to 100gm Box** (Guava Chili Zing, 100gm); you can change it.
+2. The bot confirms the base flavour, then suggests the new code with the flavour letters and size swapped
+   (`BOM-002-GCZ-100 bites to 100gm Box` -> `BOM-002-MC-50 bites to 50gm Box`); you confirm or type another.
+   It **checks Pivot first**: if a BOM with that code or name exists, it is used and nothing new is made.
+3. Otherwise it duplicates the base BOM and puts the new flavour and size in every item name (bites, inner pouch, outer
+   box, production item). Items Pivot does not have yet are made first (you confirm): each is a copy of the item it
+   replaces (same Type, Category, Unit; a category named after the old flavour gets the new one). New size: the bites become size + 3 g (50gm: 0.053 kg), the
+   reel per pack (40gm 3 g, 50gm 3 g, 80gm 4 g, 100gm 5 g; other sizes asked), and asks the glue (suggested by weight). Code, Name, **Active**, **Save**, **Update cost**.
+4. It asks how much was packed (unless you typed it) and **how many kg of bites were actually used** (unless you typed
+   it), makes the work order for that BOM, quantity and date (Planned qty = packs; the BOM is for 1 pack), Save,
+   Submit, Approve, Release, then runs **Inner packaging** and **Box packaging** on **MC-05** like any work order, with
+   the packed quantity as the output of each. The bites used go in the bites input BEFORE Request materials (the
+   requisition locks it), so the work order uses what was really weighed, not packs x (size + 3 g).
+   If Pivot has not issued the materials yet, the bot waits (Start run only shows once the store has issued them).
+   **Brand** (optional, e.g. `Frupia`): its name goes in every item and the BOM code (`Peach 100gm - Frupia`,
+   `INNER POUCH - PEACH - FRUPIA - 100GM`, `BOM-002-P-100 bites to 100gm Box - Frupia`).
+5. **Bites item** (optional): when the bites are not the flavour's usual item, e.g. `Leather Bites - Peach - Frupia`.
+6. **Steps to run now**: "Only inner packaging" leaves Box packaging Pending. When the outer packing is done, open that
+   work order in the Pivot browser and press **Finish open work order**: it runs the steps not done yet with the Planned
+   qty as output (you confirm the number).
+
 ## The Pivot browser (own window, or inside the app)
 By default **Open Pivot browser** opens a normal, maximized browser window, like any program.
 Experimental: **Pivot** tab → **Try showing it here** reopens it inside the app's Pivot tab (a live picture; your clicks,
@@ -250,6 +274,7 @@ The app is built in small parts so features can be added without touching the re
 | something read from Pivot for the calendar | `pivot_app/calendar_reader.py` (cache: `calendar_store.py`, tab: `web/calendar.js`) |
 | creating items / item templates | `pivot_app/items.py`, `web/items.js` |
 | new BOM for another flavour | `pivot_app/boms.py`, `web/boms.js` |
+| packing BOM + work order | `pivot_app/packing.py`, `web/packing.js` |
 | phone alerts (ntfy) | `pivot_app/phone_alerts.py`, `web/phone_alerts.js` |
 | the Pivot browser inside the app (Pivot tab) | `web/browser_view.js` (+ `launch` in `engine.py`) |
 | how updates work | `pivot_app/updater.py` |
