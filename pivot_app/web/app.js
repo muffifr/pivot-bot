@@ -383,7 +383,7 @@ function showAsk(ev) {
 }
 
 /* ---------- tab: New work order ---------- */
-const defaultUI = () => ({ item: '', bom: '', date: '', qty: '', weights: [{ name: '', w: '' }], pury: '', trays: '', diff: '', diffOther: '',
+const defaultUI = () => ({ item: '', bom: '', date: '', qty: '', batch: '', weights: [{ name: '', w: '' }], pury: '', trays: '', diff: '', diffOther: '',
   outputs: [{ k: 'cutting', v: '' }, { k: 'air_drying', v: '' }], optional: [], machines: [] });
 let UI = Object.assign(defaultUI(), JSON.parse(localStorage.getItem('pivot_ui') || '{}'));
 let planTimer = null;
@@ -426,7 +426,7 @@ function toRaw(ui) {
     ? ui.weights.filter(r => r.name.trim() || r.w.trim()).map(r => r.name.trim() ? r.name.trim().replace(/\s+/g, '_') + '=' + r.w.trim() : r.w.trim()).join(' ')
     : ui.weights.map(r => r.w.trim()).filter(Boolean).join(', ');
   const pairs = rows => Object.fromEntries(rows.filter(r => r.k && r.v.trim()).map(r => [r.k, r.v.trim()]));
-  return { production_item: ui.item, bom: ui.bom, date: ui.date, quantity: ui.qty,
+  return { production_item: ui.item, bom: ui.bom, date: ui.date, quantity: ui.qty, batch: ui.batch,
     sheet: { homogenizer_weights: hw, total_pury: ui.pury, total_trays: ui.trays, difference: ui.diff === 'other' ? ui.diffOther : ui.diff },
     outputs: pairs(ui.outputs), run_optional: ui.optional, machines: pairs(ui.machines) };
 }
@@ -439,7 +439,7 @@ function isoDate(s) {
 }
 function fromEngine(d) {
   const ui = defaultUI(); const sh = d.sheet || {};
-  ui.item = d.production_item || ''; ui.bom = d.bom || ''; ui.date = isoDate(d.date || ''); ui.qty = d.quantity || '';
+  ui.item = d.production_item || ''; ui.bom = d.bom || ''; ui.date = isoDate(d.date || ''); ui.qty = d.quantity || ''; ui.batch = d.batch || '';
   const hw = sh.homogenizer_weights;
   ui.weights = Array.isArray(hw) ? [{ name: '', w: hw.join(', ') }] : (hw && typeof hw === 'object') ? Object.entries(hw).map(([n, w]) => ({ name: n, w: w.join(', ') })) : [{ name: '', w: '' }];
   ui.pury = sh.total_pury || ''; ui.trays = sh.total_trays || '';
@@ -504,7 +504,8 @@ function renderNew(view) {
       field('BOM', 'bom', { placeholder: 'blank = choose from Pivot\'s BOM list', list: 'recent-wo_bom', autocomplete: 'off' }, 'Blank: if Pivot offers several BOMs the bot shows a numbered list to choose from (in Auto mode too).'),
       h('div', { class: 'two' },
         h('label', { class: 'field' }, h('span', {}, 'Document date'), h('div', { style: 'display:flex;gap:6px' }, dateIn, h('button', { class: 'btn small', onclick: () => { UI.date = new Date().toISOString().slice(0, 10); dateIn.value = UI.date; save(); } }, 'Today'))),
-        field('Planned quantity', 'qty', { type: 'number', placeholder: 'blank = scaled by drums' }, 'Blank: the BOM quantity is scaled by drums entered / drums the BOM is for.'))),
+        field('Planned quantity', 'qty', { type: 'number', placeholder: 'blank = scaled by drums' }, 'Blank: the BOM quantity is scaled by drums entered / drums the BOM is for.')),
+      field('Batch number', 'batch', { placeholder: 'goes in Remarks (blank = the bot asks)', autocomplete: 'off' }, 'Every new work order gets its batch number in Remarks.')),
     h('div', { class: 'card' }, h('h3', {}, 'Numbers from the paper sheet', h('small', {}, 'Ignore the Drum Details box')),
       h('div', { class: 'field' }, h('span', {}, 'Homogenizer weights (top-right box, pulp row)'),
         rowsEditor(() => UI.weights, { ph1: 'Item (only if several, e.g. Plum Pulp)', ph2: 'weights, e.g. 179.98, 180.23', add: '+ Add another item', blank: () => ({ name: '', w: '' }), keepOne: true }),

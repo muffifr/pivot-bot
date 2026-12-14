@@ -113,7 +113,7 @@ def normalize_data(raw: dict) -> dict:
     """The form sends strings; the engine wants the same structure parse_text produces."""
     g = lambda k: str(raw.get(k) or "").strip()
     d = {"production_item": g("production_item"), "bom": g("bom") or None, "date": g("date"),
-         "quantity": g("quantity") or None, "sheet": {}, "outputs": {}, "machines": {},
+         "quantity": g("quantity") or None, "batch": g("batch"), "sheet": {}, "outputs": {}, "machines": {},
          "run_optional": [k for k in (raw.get("run_optional") or []) if k in E.OPTIONAL_KEYS]}
     sheet = raw.get("sheet") or {}
     hw = sheet.get("homogenizer_weights")
@@ -1118,7 +1118,7 @@ def api_packing_run(q, body):
         CORE.send({"cmd": "packing", "req": {"finish": True, "qty": q, "bites_kg": kg}, "auto": bool(body.get("auto")), "settings": load_settings()})
         return {"ok": True}
     req = {k: str(body.get(k) or "").strip() for k in ("flavour", "size", "base", "base_size", "code", "qty", "date", "bites", "steps",
-                                               "bites_kg", "brand", "base_brand")}
+                                               "bites_kg", "brand", "base_brand", "batch")}
     try:
         req["base_size"] = P.nice_size(req["base_size"] or P.DEFAULT_BASE_SIZE)
         req["size"] = P.nice_size(req["size"] or req["base_size"])

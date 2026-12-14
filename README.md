@@ -38,6 +38,8 @@ Start. The bot works in its own Chromium window. Everything runs on your compute
   different work order.
 
 ## The quantity rule
+**Batch number**: every new work order gets it in **Remarks** (New work order and Packing tabs; blank = the bot asks).
+
 If **Planned quantity** is blank the bot scales the BOM's own quantity by the drums you entered:
 - Drums entered = the number of weights of the **first** item in the homogenizer weights.
 - A BOM with "1 drum" in its name is made for 1 drum; any other BOM is made for 2 drums.
