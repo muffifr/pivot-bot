@@ -495,11 +495,11 @@ def run_steps(page, run, plan, steps):
     E.operations(page, run, plan)
 
 
-def make_work_order(page, run, args, bom, qty, date, steps="all", bites_kg=None):
+def make_work_order(page, run, args, bom, qty, date, steps="all", bites_kg=None, batch=""):
     """Step 5: header (item, BOM, qty, date, locations), Save > Submit > Approve > Release, then every step on the
     work order (Inner packaging, Box packaging) like the other work orders, with the packed quantity as output."""
     plan = dict(item=(bom["item"] or "").strip(), bom=bom["code"], qty=qty, date=date, ops=[], drums=None,
-                notes=[], warnings=[], qty_note="", bites_kg=bites_kg)
+                notes=[], warnings=[], qty_note="", bites_kg=bites_kg, batch=batch)
     run.plan = plan                                    # for the calendar, also when the run stops half way
     if not plan["item"]:
         run.manual(page, "pack_item", f"I do not know the production item of BOM {bom['code']}. Continue to stop.")
@@ -510,7 +510,7 @@ def make_work_order(page, run, args, bom, qty, date, steps="all", bites_kg=None)
     run.log("Header as it is on screen: " + "; ".join(f"{k} = {v}" for k, v in shown.items()))
     run.ok("work order header")
     if not run.confirm(f"Work order header correct?\nItem {plan['item']}\nBOM {bom['code']}\nPlanned qty {E.fmt(qty)}\n"
-                       f"Date {date.isoformat()}\n"
+                       f"Date {date.isoformat()}\nBatch (Remarks) {plan.get('batch')}\n"
                        + (f"Bites used {E.fmt(bites_kg)} kg\n" if bites_kg else "") + f"Next: Save > Submit > Approve > Release, then the packing steps."):
         run.stopped = "you did not approve the work order header (it is not saved)"
         raise E.Quit()
@@ -542,7 +542,7 @@ def run_packing(page, args, req, auto, io=None):
         steps = "inner" if req.get("steps") == "inner" else "all"
         kg = ask_bites_used(run, qty, size, req.get("bites_kg"))
         run.log(f"bites used: {E.fmt(kg)} kg")
-        make_work_order(page, run, args, bom, qty, date, steps, kg)
+        make_work_order(page, run, args, bom, qty, date, steps, kg, req.get("batch") or "")
         if not run.stopped:
             run.stopped = (f"finished: {'made' if bom['created'] else 'used existing'} BOM {bom['code']}, work order "
                            f"{run.docno} for {E.fmt(qty)} on {date.isoformat()}"

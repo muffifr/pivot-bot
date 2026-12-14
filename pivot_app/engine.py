@@ -303,7 +303,7 @@ def build_plan(d: dict) -> dict:
                                       and cutting_word(proc))
     drums = drums_entered(sheet)
     return dict(item=item, bom=bom, date=date, qty=qty, ops=ops, notes=notes, warnings=warnings, drums=drums,
-                qty_note=qty_note(qty, drums, bom))
+                qty_note=qty_note(qty, drums, bom), batch=str(d.get("batch") or "").strip())
 
 
 def show_plan(plan: dict):
@@ -372,6 +372,7 @@ FIELD_ALIASES = {
     "bom": {"bom"},
     "date": {"date", "document date"},
     "quantity": {"quantity", "qty", "planned qty", "planned quantity"},
+    "batch": {"batch", "batch no", "batch number", "batch #"},
     "homogenizer_weights": {"homogenizer weights", "homogenizer", "weights", "decanting weights"},
     "total_pury": {"total pury", "total pulp", "total puree"},
     "total_trays": {"total trays"},
@@ -450,7 +451,7 @@ def parse_text_content(text: str) -> dict:
         seen.add(lab)
         if lab in ALIAS_TO_FIELD:
             f = ALIAS_TO_FIELD[lab]
-            if f in ("production_item", "bom", "date", "quantity"):
+            if f in ("production_item", "bom", "date", "quantity", "batch"):
                 d[f] = val or None
             elif f == "homogenizer_weights":
                 d["sheet"][f] = parse_weights(val, n)
@@ -489,7 +490,7 @@ def data_to_text(d: dict) -> str:
     g = lambda v: "" if v in (None, []) else str(v)
     lines = ["# Pivot work order data. Lines starting with # are ignored.", "",
              f"Production item: {g(d.get('production_item'))}", f"BOM: {g(d.get('bom'))}",
-             f"Date: {g(d.get('date'))}", f"Quantity: {g(d.get('quantity'))}", "",
+             f"Date: {g(d.get('date'))}", f"Quantity: {g(d.get('quantity'))}", f"Batch: {g(d.get('batch'))}", "",
              "Homogenizer weights: " + (
                  " ".join(f"{k.replace(' ', '_')}=" + ", ".join(str(x) for x in v)
                           for k, v in sh["homogenizer_weights"].items())
@@ -899,12 +900,42 @@ def fill_header(page, run, plan):
     dinp = page.get_by_label("Document date", exact=True).first
     dinp.fill(plan["date"].isoformat())
     nap(0.3)
+    fill_batch(page, run, plan)
+
+
+def ask_batch(run, plan):
+    """Every new work order carries its batch number in Remarks (owner's rule). Asked when not given."""
+    b = str(plan.get("batch") or "").strip()
+    while not b:
+        a = run.io.ask("text", "Batch number for this work order? (it goes in Remarks)", [("q", "Stop here")],
+                       allow_text=True, placeholder="Batch number", default="")
+        if a == "q":
+            run.stopped = "you stopped at the batch number"
+            raise Quit()
+        b = str(a or "").strip()
+    plan["batch"] = b
+    return b
+
+
+def fill_batch(page, run, plan):
+    b = ask_batch(run, plan)
+    box = page.get_by_label("Remarks", exact=True).first
+    try:
+        box.fill(b, timeout=5000)
+        nap(0.2)
+        ok = norm(box.input_value()) == norm(b)
+    except Exception:
+        ok = False
+    if ok:
+        run.ok("batch", f"Remarks: {b}")
+    else:
+        run.manual(page, "batch", f"Type the batch number {b} in Remarks yourself, then continue.")
 
 
 def header_summary(page, plan):
     rows = {lab: read_field(page, lab) for lab in
             ("Production item", "Output unit", "Planned qty", "BOM", "Routing", "Receipt location",
-             "Floor location", "Document date", "Status")}
+             "Floor location", "Document date", "Remarks", "Status")}
     return rows
 
 
@@ -1663,7 +1694,7 @@ def execute(page, args, plan, resume, auto, io=None):
                 print(f"  {k:<17}: {v}")
             run.ok("header")
             apply_bom_name(run, plan, bom_text(page))
-            if not run.confirm("Header correct? Next: Save > Submit > Approve > Release."):
+            if not run.confirm(f"Header correct? Batch (Remarks): {plan.get('batch')}. Next: Save > Submit > Approve > Release."):
                 run.stopped = "you did not approve the header"
                 raise Quit()
             lifecycle(page, run)
