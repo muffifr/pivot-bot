@@ -1205,6 +1205,61 @@ def set_actual_inputs(page, run, card, op):
                    f"used. Set it yourself before Request materials, then continue.")
 
 
+def click_complete(page, run, button, op) -> str:
+    """Press Complete (and its confirm dialog). Returns Pivot's error message if it refused, else ''."""
+    try:
+        with page.expect_response(lambda r: "/complete" in r.url and r.request.method == "POST", timeout=20000) as ri:
+            button.click()
+            confirm_dialog(page, run, f"complete_{op['key']}", wait=4)
+        r = ri.value
+        if r.status < 400:
+            return ""
+        try:
+            return str((r.json() or {}).get("message") or f"error {r.status}")
+        except Exception:
+            return f"error {r.status}"
+    except Exception:
+        return ""                      # no request seen: the Completed check below decides
+
+
+def update_bom_cost(page, run):
+    """The owner's fix for 'has no cost price': open the work order's BOM, press Update cost (and its popup), then go
+    back to the work order."""
+    from . import boms as B
+    wo_url, code = page.url, bom_text(page)
+    if not code:
+        run.manual(page, "bom_cost", "Pivot wants a cost price, but I can't read the work order's BOM. Open the BOM, "
+                   "press Update cost, come back to this work order, then continue.")
+        return
+    code = re.split(r"\s+[—–]\s+", code)[0].strip()
+    run.log(f"no cost price: pressing Update cost on BOM {code}")
+    B.open_boms(page, run, getattr(run.args, "boms_url", "") or B.DEFAULT_BOMS_URL)
+    row = B.find_base(page, run, code)
+    tr = page.locator("table tbody tr").filter(has=page.locator("td", has_text=row["code"])).first
+    tr.locator("td").nth(1).click()
+    top0 = lambda: B._visible_first(page.locator("button").filter(has_text=re.compile(r"update\s*cost", re.I)))
+    if not until(lambda: top0(), 8):
+        try:
+            B.edit_button(tr).click()
+        except Exception:
+            pass
+    UPD = re.compile(r"^\s*update\s*costs?\s*$", re.I)
+    top = lambda: B._visible_first(page.locator("button").filter(has_text=re.compile(r"update\s*cost", re.I)))
+    if until(lambda: top(), 20):
+        top().click()
+        B.cost_popup(page, run, UPD, wait=5)
+        nap(1.0)
+        run.ok("update cost", f"BOM {row['code']}")
+    else:
+        run.manual(page, "bom_cost", f"I could not find Update cost on BOM {row['code']}. Press it yourself, then continue.")
+    page.goto(wo_url)
+    try:
+        page.wait_for_load_state("networkidle", timeout=15000)
+    except Exception:
+        pass
+    until(lambda: page.get_by_role("button", name=re.compile(r"OP-\d+")).count() > 0, 20)
+
+
 def run_operation(page, run, op, prev):
     hdr, card = op_card(page, op)
     ensure_open(hdr)
@@ -1325,8 +1380,19 @@ def run_operation(page, run, op, prev):
         if b.is_visible() and n and comp.search(n) and not skip_names.search(n) and "OP-" not in n:
             cands.append(b)
     if len(cands) == 1:
-        cands[0].click()
-        confirm_dialog(page, run, f"complete_{op['key']}", wait=4)
+        err = click_complete(page, run, cands[0], op)
+        if re.search(r"cost price", err, re.I):
+            # Pivot: "Item 'SFG156' has no cost price ...": press Update cost on the BOM in use, then try again
+            run.log(f"Pivot did not complete {op['name']}: {err}")
+            update_bom_cost(page, run)
+            hdr, card = op_card(page, op)
+            ensure_open(hdr)
+            b = next((card.get_by_role("button", name=re.compile(r"^\s*complete\s*$", re.I)).nth(i)
+                      for i in range(card.get_by_role("button", name=re.compile(r"^\s*complete\s*$", re.I)).count())), None)
+            err = click_complete(page, run, b, op) if b is not None and b.is_visible() else "no Complete button after Update cost"
+        if err:
+            run.manual(page, f"complete_err_{op['key']}", f"Pivot did not complete {op['name']}: {err}. Fix it, complete "
+                       f"the operation yourself, then continue.")
     else:
         run.manual(page, f"complete_{op['key']}", f"I can't tell which button completes {op['name']} "
                    f"({len(cands)} candidates). Complete the operation yourself.")
