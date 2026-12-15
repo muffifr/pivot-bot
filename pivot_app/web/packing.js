@@ -15,6 +15,7 @@ function gate() {
   b.title = !App.state.browser ? 'Open the Pivot browser first' : App.state.job === 'running' ? 'A job is running' : !full ? 'Fill in the flavour, brand and/or pack size' : '';
   App.why(b, b.title);
   const f = $('#pack-finish'); if (f) f.disabled = !(App.state.browser && App.state.job !== 'running');
+  const l = $('#pack-list'); if (l) l.disabled = !(App.state.browser && App.state.job !== 'running');
 }
 function field(label, key, ph, hint, opts = {}) {
   const i = h('input', Object.assign({ type: 'text', value: F[key] || '', placeholder: ph, autocomplete: 'off' }, opts));
@@ -34,6 +35,30 @@ async function finish() {
   const r = await App.api('/api/packing/run', { finish: true, auto: App.mode() === 'auto' });
   if (!r.ok) return App.toast(r.error, 6000);
   App.show('run');
+}
+const L = Object.assign({ text: '', start: '1' }, JSON.parse(localStorage.getItem('pivot_pack_list') || '{}'));
+const keepL = () => { try { localStorage.setItem('pivot_pack_list', JSON.stringify(L)); } catch (e) {} };
+async function startList() {
+  const chk = await App.api('/api/packing/list', { text: L.text, start: L.start, check: true });
+  if (!chk.ok) return App.toast(chk.error, 8000);
+  const rows = chk.rows, st = parseInt(L.start || '1', 10) || 1;
+  const n = rows.length - st + 1;
+  const first = rows[st - 1], last = rows[rows.length - 1];
+  const text = `${n} work order(s): rows ${st} to ${rows.length} of ${rows.length}.\nFirst: ${first.date}  ${first.flavour} ${first.size}  ${first.qty} packs, ${first.bites_kg} kg bites, batch ${first.batch}${first.brand ? ', ' + first.brand : ''}\nLast: ${last.date}  ${last.flavour} ${last.size}  ${last.qty} packs, ${last.bites_kg} kg bites, batch ${last.batch}${last.brand ? ', ' + last.brand : ''}\n\nFor each row: the packing BOM (made only if Pivot does not have it), then the work order, run to the end. When the store has to issue materials the bot alerts you (row, WO number and date) and waits up to a day. It stops at the first row that does not finish: fix it and start again from that row.`;
+  if (!(await App.confirm('Run the packing list?', text, 'Start'))) return;
+  const r = await App.api('/api/packing/list', { text: L.text, start: L.start, auto: App.mode() === 'auto' });
+  if (!r.ok) return App.toast(r.error, 8000);
+  App.show('run');
+}
+function listCard() {
+  const ta = h('textarea', { rows: 8, placeholder: 'Paste rows from Excel: Date, Batch, Flavour, Pack size, Packed, Bites kg, Brand (blank = Khaso Aam)\n2026-08-25\t7860565F\tFalsa\t80gm\t210\t17.01\t', style: 'width:100%;font-family:monospace' }, L.text);
+  ta.oninput = () => { L.text = ta.value; keepL(); };
+  const st = h('input', { type: 'text', value: L.start, inputmode: 'numeric', style: 'max-width:90px' });
+  st.oninput = () => { L.start = st.value; keepL(); };
+  return h('div', { class: 'card', style: 'max-width:760px;margin-top:14px' }, h('h3', {}, 'Packing list', h('small', {}, 'many packing work orders, one after another')),
+    ta, h('div', { class: 'hint' }, 'Columns in this order: Date (the day it was packed), Batch (goes in Remarks), Flavour, Pack size, Packed (Planned qty), Bites used kg, Brand. A header row is skipped. Each row is a full Packing job as above, with the BOM code and base flavour the bot suggests. Use Auto mode so it does not stop to ask before each save.'),
+    h('label', { class: 'field', style: 'max-width:240px' }, h('span', {}, 'Start from row'), st, h('div', { class: 'hint' }, 'To carry on after a stop.')),
+    h('div', { class: 'toolbar', style: 'margin-top:12px' }, h('button', { class: 'btn primary', id: 'pack-list', onclick: startList }, 'Run list')));
 }
 function stepsBox() {
   const sel = h('select', {}, h('option', { value: 'all', selected: F.steps !== 'inner' }, 'Inner and box packaging (all done)'),
@@ -55,9 +80,10 @@ App.addTab({ id: 'packing', title: 'Packing', icon: 'box', after: 'boms', onShow
     field('New BOM code (optional)', 'code', 'blank = the bot suggests one and you confirm it', 'e.g. Mango Chili 50gm: BOM-002-GCZ-100 bites to 100gm Box -> BOM-002-MC-50 bites to 50gm Box.'),
     h('div', { class: 'two' }, field('Base BOM (code or name)', 'base', BASE, 'The packing BOM to copy. The original is never changed.', { list: 'recent-base_bom' }),
       field('Base BOM is for', 'base_size', '100gm', '')),
-    h('div', { class: 'hint' }, 'What the bot does: confirms the base flavour, works out the new BOM code and name, CHECKS whether Pivot already has that BOM and uses it if so. Otherwise it duplicates the base BOM, puts the new flavour and size in every item name (bites, inner pouch, outer box, production item), for a new size sets the bites to the size + 3 g (50gm: 0.053 kg) and the reel per pack (40gm 3 g, 50gm 3 g, 80gm 4 g, 100gm 5 g), asks the glue (suggested by weight), saves and updates the cost. Then it asks how much was packed (unless you filled it in) and makes the work order for the date and runs it like every other work order: Save, Submit, Approve, Release, then Inner packaging (on MC-05, with the bites you actually used) and Box packaging with the packed quantity as output.'),
+    h('div', { class: 'hint' }, 'What the bot does: confirms the base flavour, works out the new BOM code and name, CHECKS whether Pivot already has that BOM and uses it if so. Otherwise it duplicates the base BOM, puts the new flavour and size in every item name (bites, inner pouch, outer box, production item), for a new size sets the bites to the size + 3 g (50gm: 0.053 kg) and the reel per pack (40gm 3 g, 50gm 3 g, 80gm 4 g, 100gm 5 g, 500gm 9.5 g), keeps the glue the same as the base, saves and updates the cost. Then it asks how much was packed (unless you filled it in) and makes the work order for the date and runs it like every other work order: Save, Submit, Approve, Release, then Inner packaging (on MC-05, with the bites you actually used) and Box packaging with the packed quantity as output.'),
     h('div', { class: 'toolbar', style: 'margin-top:12px' }, h('button', { class: 'btn primary', id: 'pack-start', onclick: start }, 'Start'),
       h('button', { class: 'btn', id: 'pack-finish', onclick: finish, title: 'Runs the remaining steps of the packing work order open in the Pivot browser' }, 'Finish open work order'))));
+  view.append(listCard());
   gate(); App.tidyHints(view);
 } });
 App.on('state', gate); App.on('job', gate); App.on('browser', gate);
