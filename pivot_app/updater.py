@@ -34,7 +34,8 @@ KEEP_PATHS = {"scripts/work_order.txt", "scripts/last_data.txt"}                
 OBSOLETE_FILES = ["PivotApp.bat", "PivotApp.sh", "pivot.bat", "pivot.sh", "pivot_entry.py", "release.bat",
                   "build_exe.bat", "README_APP.md", "README_CLI.md", "CLAUDE.md",
                   "tools/release.py", "tools/make_version_json.py",
-                  "pivot_app/packing_lists/catchup-2026-aug-nov-40-100gm.txt"]   # offered again as -v2 (4.7.7)         # tools/ is for publishing only
+                  "pivot_app/packing_lists/catchup-2026-aug-nov-40-100gm.txt",     # offered again as -v2 (4.7.7)
+                  "pivot_app/packing_lists/catchup-2026-aug-nov-40-100gm-v2.txt"]  # and -v3 (4.7.8)         # tools/ is for publishing only
 # test logs that were shipped by mistake in 4.0.0-4.2.0 (runs/<these>); real runs live in pivot_data/runs
 OBSOLETE_RUNS = ["20261201_110325", "20261201_110335", "20261201_114116", "20261201_114156", "20261201_114158",
                  "20261201_114200", "20261201_124914", "20261201_124944", "20261201_130817", "20261201_130853",
