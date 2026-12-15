@@ -148,8 +148,13 @@ def find_existing(page, run, code: str, name: str):
         box.fill("")
         E.type_full(box, what, delay=10)
         B._settle(page, 1.0)
-        E.until(lambda: all(what.lower() in (r["code"] + " " + r["name"] + " " + r["item"]).lower()
-                            for r in B.list_rows(page)), 8)
+        def done():                  # every row matches, or Pivot says 'No data available' (not just still loading)
+            rows = B.list_rows(page)
+            if rows:
+                return all(what.lower() in (r["code"] + " " + r["name"] + " " + r["item"]).lower() for r in rows)
+            return page.locator(".v-data-table-rows-no-data").count() > 0
+        E.until(done, 15)
+        E.nap(0.5)
         hit = [r for r in B.list_rows(page) if r[key].strip().lower() == what.strip().lower()]
         if hit:
             return hit[0]

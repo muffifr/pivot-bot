@@ -1,4 +1,4 @@
-# title: Catch-up Aug-Nov 2026, 40-100gm packs (production record rows missing from Pivot)
+# title: Catch-up Aug-Nov 2026, 40-100gm packs (production record rows missing from Pivot) (again, after the 4.7.7 fix)
 Date	Batch	Flavour	Pack size	Packed	Bites kg	Brand
 2026-08-21	7860556CM	Mango Chaunsa	100gm	1439	145.339	
 2026-08-28	7860568CM	Mango Chaunsa	100gm	1452	146.652	

@@ -399,7 +399,8 @@ def list_rows(page):
         const ci = hdr.indexOf('code'), ni = hdr.indexOf('name'), ii = hdr.indexOf('item');
         if (ci < 0) continue;
         [...t.querySelectorAll('tbody tr')].forEach((r, k) => { const c = [...r.querySelectorAll('td')].map(x => x.innerText.trim().replace(/\\s+/g, ' '));
-          if (c.length > ci) out.push({ k, code: c[ci], name: ni >= 0 ? c[ni] : '', item: ii >= 0 ? c[ii] : '' }); }); }
+          if (c.length > Math.max(ci, ni, ii) && c.length > 1)   // a 'no data' row has one cell: not a BOM
+            out.push({ k, code: c[ci] || '', name: ni >= 0 ? c[ni] || '' : '', item: ii >= 0 ? c[ii] || '' : '' }); }); }
       return out; }""")
 
 
