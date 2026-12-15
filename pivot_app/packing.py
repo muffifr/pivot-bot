@@ -28,8 +28,8 @@ DEFAULT_BASE = "BOM-002-GCZ-100 bites to 100gm Box"
 DEFAULT_BASE_SIZE = "100gm"
 DEFAULT_BASE_BRAND = "Khaso Aam"
 PACK_MACHINE = "MC-05"  # machine for the packing steps (owner: "it doesn't really matter", MC-05 for both)
-REEL_G = {40: 3, 50: 3, 80: 4, 100: 5, 500: 9.5}   # owner: grams of packing reel per pouch, by pack size in grams
-# owner: 500gm packs only go in a pouch (no outer box, no glue) with 9.5 g of Clear Reel 330mm - Plain each, so they
+REEL_G = {40: 3, 50: 3, 80: 4, 100: 5, 150: 7.5, 500: 20}   # owner: grams of packing reel per pouch, by pack size in grams
+# owner: 500gm packs only go in a pouch (no outer box, no glue) with 20 g of Clear Reel 330mm - Plain each, so they
 # are copied from their own base BOM (routing RT-008: Inner packaging only, the pouch is the finished good)
 POUCH_BASE = {500: ("BOM-002-GCZ-500 bites to 500gm Pouch", "500gm")}
 OVERFILL_G = 3          # bites per pack = pack size + 3 g (100gm box: 0.103 kg, 50gm box: 0.053 kg)
@@ -379,10 +379,15 @@ def make_pack_bom(page, run, req):
                 want = plain_reel(want)                   # owner: only Khaso Aam packs use the printed reel
             swap_it = want.lower() != nm.lower()
             ask_q = size != base_size and r["role"].lower().startswith("input") and not has_size(nm, base_size)
-            if not (swap_it or ask_q):
+            rq = reel_qty(size, r["unit"]) if is_reel(nm, r["unit"]) and r["role"].lower().startswith("input") else ""
+            reel_fix = bool(rq) and B.to_number(rq) != B.to_number(r["qty"])   # reel per pack from REEL_G, any base
+            if not (swap_it or ask_q or reel_fix):
                 continue
             q = None
-            if ask_q and is_bites(nm, r["unit"], old_fl):
+            if reel_fix and not ask_q:
+                q = rq
+                run.log(f"{nm}: {size} uses {q} {r['unit']} of reel per pack (base: {r['qty']})")
+            elif ask_q and is_bites(nm, r["unit"], old_fl):
                 q = bites_qty(size, r["unit"])
                 if B.to_number(q) == B.to_number(r["qty"]):
                     q = None
