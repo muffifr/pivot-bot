@@ -567,6 +567,43 @@ def packing(msg):
          warnings=run.warnings, results=run.results)
 
 
+@command("packing_list")
+def packing_list(msg):
+    """Packing tab, Packing list: one packing work order per row, one after another (see packing.run_list)."""
+    from . import packing as P
+    if not browser_alive():
+        send(type="job", state="error", text="The Pivot browser is not open. Click 'Open Pivot browser' first.")
+        return
+    args = make_args(msg.get("settings"))
+    auto = bool(msg.get("auto"))
+    E.LIVE["auto"] = auto
+    E.STOP.clear()
+    send(type="job", state="running", mode="pack", auto=auto)
+    rows = msg.get("rows") or []
+    io = JsonIO()
+    last = {"run": None}
+
+    def on_row(i, r, run):
+        last["run"] = run
+        plan = getattr(run, "plan", None)
+        ok = str(run.stopped).startswith("finished")
+        print(f"=== Packing list row {i}/{len(rows)} ({r['flavour']} {r['size']}, {r['date']}, batch {r['batch']}): "
+              + (f"done, {run.docno}" if ok else f"NOT done: {run.stopped}"), flush=True)
+        try:
+            if plan and plan.get("date") and str(run.docno).startswith("WO-"):
+                import re as _re
+                st = _re.sub(r"^\s*Status\s*", "", E.read_field(E.live_page(STATE["ctx"]), "Status"), flags=_re.I).strip()
+                send(type="sync_rows", source="bot", rows=[{"doc": run.docno, "date": plan["date"].isoformat(), "item": plan["item"],
+                                                             "status": st, "bom": plan["bom"], "qty": E.fmt(plan["qty"])}])
+        except Exception:
+            pass
+
+    summary = P.run_list(lambda: E.live_page(STATE["ctx"]), args, rows, auto, io, int(msg.get("start") or 1), on_row)
+    run = last["run"]
+    send(type="job", state="finished", mode="pack", run_dir=str(run.dir) if run else "", stopped=summary,
+         docno=run.docno if run else "", warnings=run.warnings if run else [], results=run.results if run else [])
+
+
 @command("open_wo")
 def open_wo(msg):
     """Calendar: show one work order in the Pivot browser (its saved link, else found in the Work Orders list)."""

@@ -8,7 +8,8 @@
      name gets the new flavour and size ('Leather Bites - Guava chili zing' -> '... - Mango Chili',
      'Outer Box Guava Chili Zing 100gm - Khaso Aam' -> 'Outer Box Mango Chili 50gm - Khaso Aam', production item too).
      New size: the bites become the size + 3 g (50gm: 0.053 kg); the other inputs without a size in their name
-     (reel, glue) are asked, suggesting base qty x new size / base size. Then Code, Name, Active, Save, Update cost (same as the BOMs tab).
+     get: reel from REEL_G, glue the same as the base (owner: every size uses the same glue), anything else is asked,
+     suggesting base qty x new size / base size. Then Code, Name, Active, Save, Update cost (same as the BOMs tab).
   4. asks how much was packed
   5. new work order: production item and BOM from step 2/3, that quantity, the date you gave (the day it was packed);
      Save > Submit > Approve > Release, then each step (Inner packaging, Box packaging) like the other work orders,
@@ -27,7 +28,7 @@ DEFAULT_BASE = "BOM-002-GCZ-100 bites to 100gm Box"
 DEFAULT_BASE_SIZE = "100gm"
 DEFAULT_BASE_BRAND = "Khaso Aam"
 PACK_MACHINE = "MC-05"  # machine for the packing steps (owner: "it doesn't really matter", MC-05 for both)
-REEL_G = {40: 3, 50: 3, 80: 4, 100: 5}   # owner: grams of packing reel per pouch, by pack size in grams
+REEL_G = {40: 3, 50: 3, 80: 4, 100: 5, 500: 9.5}   # owner: grams of packing reel per pouch, by pack size in grams
 OVERFILL_G = 3          # bites per pack = pack size + 3 g (100gm box: 0.103 kg, 50gm box: 0.053 kg)
 
 
@@ -284,8 +285,8 @@ def make_pack_bom(page, run, req):
         else:
             run.log(f"replacing flavour '{old_fl}' with '{new_fl}'")
     if not new_fl and size == base_size and not (req.get("brand") or "").strip():
-        run.stopped = f"same flavour and same size as the base BOM: use {base['code']} itself"
-        raise E.Quit()
+        run.ok("same flavour and size as the base BOM", f"using {base['code']} itself")
+        return {"code": base["code"], "name": base["name"], "item": base["item"], "created": False}
     brand, base_brand = (req.get("brand") or "").strip(), (req.get("base_brand") or DEFAULT_BASE_BRAND).strip()
     rename = renamer(old_fl, new_fl, base_size, size, base_brand, brand)
     what = " ".join(x for x in (new_fl, brand, size) if x)
@@ -363,6 +364,8 @@ def make_pack_bom(page, run, req):
                 run.log(f"{nm}: {size} uses {q} {r['unit']} of reel per pack (base: {r['qty']})")
                 if B.to_number(q) == B.to_number(r["qty"]):
                     q = None
+            elif ask_q and re.search(r"glue", nm, re.I):
+                run.log(f"{nm}: same glue for every pack size (owner): kept {r['qty']} {r['unit']}")
             elif ask_q:
                 sug = suggest_qty(r["qty"], base_size, size)
                 a = run.io.ask("text", f"{s['header']}: quantity of {want if swap_it else nm} ({r['unit']}) in the {size} BOM?\n"
@@ -606,3 +609,88 @@ def finish_open(page, args, req, auto, io=None):
         E.report(run, run.plan)
     run.log(f"Stopped because: {run.stopped}")
     return run
+
+
+# ----------------------------------------------------------------------------- packing list (many jobs, one after another)
+
+LIST_COLS = ("date", "batch", "flavour", "size", "qty", "bites_kg", "brand")
+LIST_WAIT_MINUTES = 24 * 60     # in a list the store issues materials as the bot goes: wait up to a day per work order
+
+
+def parse_list(text: str) -> list:
+    """Rows pasted from Excel (tab separated) or typed (comma separated), in the order
+    Date, Batch, Flavour, Pack size, Packed, Bites kg, Brand. A header row and blank rows are skipped.
+    Raises E.DataError naming the line for anything that is not understood."""
+    rows = []
+    for n, line in enumerate(str(text or "").splitlines(), 1):
+        if not line.strip():
+            continue
+        cells = [c.strip() for c in (line.split("\t") if "\t" in line else line.split(","))]
+        cells += [""] * (len(LIST_COLS) - len(cells))
+        r = dict(zip(LIST_COLS, cells[:len(LIST_COLS)]))
+        if not rows and re.match(r"^\s*(date|wo date)", r["date"], re.I):
+            continue                                         # header row
+        try:
+            d = E.parse_date(r["date"])
+        except E.DataError as e:
+            raise E.DataError(f"line {n}: {e}")
+        if not r["flavour"]:
+            raise E.DataError(f"line {n}: no flavour")
+        try:
+            r["size"] = nice_size(r["size"] or DEFAULT_BASE_SIZE)
+        except SizeError as e:
+            raise E.DataError(f"line {n}: pack size '{r['size']}' not understood ({e})")
+        for k, what in (("qty", "packed quantity"), ("bites_kg", "bites used (kg)")):
+            if (B.to_number(r[k]) or 0) <= 0:
+                raise E.DataError(f"line {n}: {what} '{r[k]}' is not a number above 0")
+        if not r["batch"]:
+            raise E.DataError(f"line {n}: no batch number")
+        r["date"] = d.isoformat()
+        r["line"] = n
+        rows.append(r)
+    if not rows:
+        raise E.DataError("the list is empty")
+    return rows
+
+
+class ListIO:
+    """The run's io for one row of a list: answers the two questions whose answer is always the bot's own suggestion
+    (the base BOM's flavour, the new BOM code), puts 'row i/n, WO date' in front of every alert, and passes the rest
+    (a quantity for a new BOM, problems) to the person."""
+
+    def __init__(self, io, tag):
+        self.io, self.tag = io, tag
+
+    def alert(self, kind, text=""):
+        fn = getattr(self.io, "alert", None)
+        if fn:
+            fn(kind, f"{self.tag}: {text}")
+
+    def ask(self, kind, text, choices=None, allow_text=False, placeholder="", default=""):
+        vals = [v for v, _ in (choices or [])]
+        if "ok" in vals and re.match(r"\s*(Base BOM '|New packing BOM code\?)", text or ""):
+            return "ok"
+        return self.io.ask(kind, f"[{self.tag}] {text}", choices, allow_text=allow_text, placeholder=placeholder,
+                           default=default)
+
+
+def run_list(page_fn, args, rows, auto, io, start=1, on_row=None):
+    """Packing list: one packing BOM (made only if missing) + work order per row, in order, from row `start` (1-based).
+    Stops at the first row that does not finish, so it can be resumed from that row. on_row(i, row, run) after each.
+    Returns a short summary line."""
+    args.wait_minutes = max(float(getattr(args, "wait_minutes", 60) or 60), LIST_WAIT_MINUTES)
+    total, done = len(rows), 0
+    for i in range(max(1, start), total + 1):
+        if E.STOP.is_set():
+            return f"stopped by you before row {i} of {total} ({done} done): start again from row {i}"
+        r = rows[i - 1]
+        tag = f"row {i}/{total}, {r['flavour']} {r['size']}, WO date {r['date']}, batch {r['batch']}"
+        req = dict(flavour=r["flavour"], size=r["size"], qty=r["qty"], bites_kg=r["bites_kg"], brand=r.get("brand", ""),
+                   batch=r["batch"], date=r["date"], steps="all")
+        run = run_packing(page_fn(), args, req, auto, io=ListIO(io, tag))
+        if on_row:
+            on_row(i, r, run)
+        if not str(run.stopped).startswith("finished"):
+            return f"stopped at row {i} of {total} ({done} done): {run.stopped}. Fix it, then start again from row {i}"
+        done += 1
+    return f"finished: {done} rows ({total} in the list)"

@@ -1138,6 +1138,30 @@ def api_packing_run(q, body):
     return {"ok": True}
 
 
+@route("POST", "/api/packing/list")
+def api_packing_list(q, body):
+    """Packing list: rows pasted from Excel (Date, Batch, Flavour, Pack size, Packed, Bites kg, Brand), run one by one."""
+    from . import packing as P
+    try:
+        rows = P.parse_list(body.get("text") or "")
+    except E.DataError as e:
+        return {"ok": False, "error": str(e)}
+    try:
+        start = int(str(body.get("start") or "1").strip() or 1)
+    except ValueError:
+        return {"ok": False, "error": "Start from row must be a whole number"}
+    if not 1 <= start <= len(rows):
+        return {"ok": False, "error": f"Start from row must be 1 to {len(rows)}"}
+    if body.get("check"):
+        return {"ok": True, "rows": rows}
+    if CORE.state["job"] == "running":
+        return {"ok": False, "error": "a job is already running"}
+    if not CORE.alive() or not CORE.state["browser"]:
+        return {"ok": False, "error": "Open the Pivot browser first."}
+    CORE.send({"cmd": "packing_list", "rows": rows, "start": start, "auto": bool(body.get("auto")), "settings": load_settings()})
+    return {"ok": True, "rows": len(rows)}
+
+
 @route("POST", "/api/answer")
 def api_answer(q, body):
     CORE.send({"cmd": "answer", "id": body["id"], "value": body.get("value", "")})
