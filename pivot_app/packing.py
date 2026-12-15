@@ -29,8 +29,9 @@ DEFAULT_BASE_SIZE = "100gm"
 DEFAULT_BASE_BRAND = "Khaso Aam"
 PACK_MACHINE = "MC-05"  # machine for the packing steps (owner: "it doesn't really matter", MC-05 for both)
 REEL_G = {40: 3, 50: 3, 80: 4, 100: 5, 500: 9.5}   # owner: grams of packing reel per pouch, by pack size in grams
-POUCH_ONLY_G = {500}    # owner: 500gm packs only go in a pouch: no outer box and no glue in their packing BOM
-REEL_ITEM = {500: "Clear Reel 330mm - Plain"}   # owner: 500gm pouches use the 330mm reel (the base uses 280mm)
+# owner: 500gm packs only go in a pouch (no outer box, no glue) with 9.5 g of Clear Reel 330mm - Plain each, so they
+# are copied from their own base BOM (routing RT-008: Inner packaging only, the pouch is the finished good)
+POUCH_BASE = {500: ("BOM-002-GCZ-500 bites to 500gm Pouch", "500gm")}
 OVERFILL_G = 3          # bites per pack = pack size + 3 g (100gm box: 0.103 kg, 50gm box: 0.053 kg)
 
 
@@ -118,11 +119,6 @@ def bites_qty(size: str, unit: str) -> str:
 def size_g(size: str) -> int:
     n, u = parse_size(size)
     return int(round(float(n) * (1000 if u == "kg" else 1)))
-
-
-def boxing_only(name: str) -> bool:
-    """A box packaging input a pouch-only pack does not use: the outer box or the glue."""
-    return bool(re.search(r"outer\s*box|\bglue\b", name or "", re.I))
 
 
 def is_bites(name: str, unit: str, old_fl: str) -> bool:
@@ -246,10 +242,6 @@ def planned_swaps(page, base, rename, req, old_fl):
     for sec in B.scan(page):
         for r in sec["rows"]:
             nm = B.comp_name(r["comp"])
-            if size_g(req["size"]) in POUCH_ONLY_G and boxing_only(nm):
-                continue                                  # taken out of the BOM, so no item is needed for it
-            if is_reel(nm, r["unit"]) and size_g(req["size"]) in REEL_ITEM:
-                continue                                  # an existing reel item, nothing to make
             want = B.comp_name(req["bites"]) if req.get("bites") and is_bites(nm, r["unit"], old_fl) else rename(nm)
             add(nm, want, r["unit"])
     return out
@@ -314,7 +306,20 @@ def make_pack_bom(page, run, req):
         raise E.Quit()
     run.log(f"{what} packing BOM: code {code}, name {name}")
 
+    want_item = rename(B.comp_name(base["item"] or ""))
+
+    def other_product(h):            # same short code, other flavour (Mango Chili / Mango Chaunsa are both MC)
+        return bool(h and base["item"] and B.comp_name(h["item"] or "").lower() != want_item.lower())
+
     hit = find_existing(page, run, code, name)
+    if other_product(hit):
+        run.log(f"{hit['code']} is already used for {hit['item']}, not {want_item}")
+        code = f"{code} - {' '.join(x for x in (new_fl, brand) if x) or size}"
+        run.log(f"{what} packing BOM code instead: {code}")
+        hit = find_existing(page, run, code, name)
+        if other_product(hit):
+            run.stopped = f"BOM {hit['code']} is for {hit['item']}, not {want_item}: give this BOM a new code"
+            raise E.Quit()
     if hit:
         run.ok("BOM already exists", f"{hit['code']} | {hit['name']} | {hit['item']}: not creating it again")
         return {"code": hit["code"], "name": hit["name"], "item": hit["item"], "created": False}
@@ -362,23 +367,9 @@ def make_pack_bom(page, run, req):
     for s in B.scan(page):
         for r in s["rows"]:
             nm = B.comp_name(r["comp"])
-            if size_g(size) in POUCH_ONLY_G and boxing_only(nm) and r["role"].lower().startswith("input"):
-                row = B.row_locator(page, s["table"], r["line"])        # pouch only: no outer box, no glue
-                B.delete_button(row).click()
-                B.confirm_delete(page)
-                if not E.until(lambda: not any(str(x["line"]) == str(r["line"]) for sec in B.scan(page)
-                                               if sec["sec"] == s["sec"] for x in sec["rows"]), 8):
-                    run.manual(page, "delete_line", f"Line {r['line']} ({r['comp']}) is still there after Delete. "
-                               f"Delete it yourself, then continue.")
-                changed.append(f"removed {r['comp']} ({size} is pouch only)")
-                run.ok(f"removed line {r['line']}", f"{r['comp']}: {size} packs only go in a pouch")
-                E.nap(0.5)
-                continue
             want = rename(nm)
             if req.get("bites") and is_bites(nm, r["unit"], old_fl):     # e.g. the Frupia bites instead of the usual
                 want = B.comp_name(req["bites"])
-            if is_reel(nm, r["unit"]) and size_g(size) in REEL_ITEM:
-                want = REEL_ITEM[size_g(size)]
             swap_it = want.lower() != nm.lower()
             ask_q = size != base_size and r["role"].lower().startswith("input") and not has_size(nm, base_size)
             if not (swap_it or ask_q):
@@ -558,6 +549,10 @@ def run_packing(page, args, req, auto, io=None):
     try:
         base_size = nice_size(req.get("base_size") or DEFAULT_BASE_SIZE)
         size = nice_size(req.get("size") or base_size)
+        if (req.get("base") or "").strip().lower() in ("", DEFAULT_BASE.lower()) and size_g(size) in POUCH_BASE:
+            # pouch-only sizes have their own base (also when the form still shows the usual 100gm box base)
+            req = dict(req, base=POUCH_BASE[size_g(size)][0])
+            base_size = nice_size(POUCH_BASE[size_g(size)][1])
         flavour = " ".join(w[:1].upper() + w[1:] for w in str(req.get("flavour") or "").split())
         date = E.parse_date(req.get("date")) if str(req.get("date") or "").strip() else dt.date.today()
     except (SizeError, E.DataError) as e:
