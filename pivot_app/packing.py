@@ -29,6 +29,9 @@ DEFAULT_BASE_SIZE = "100gm"
 DEFAULT_BASE_BRAND = "Khaso Aam"
 PACK_MACHINE = "MC-05"  # machine for the packing steps (owner: "it doesn't really matter", MC-05 for both)
 REEL_G = {40: 3, 50: 3, 80: 4, 100: 5, 500: 9.5}   # owner: grams of packing reel per pouch, by pack size in grams
+# owner: 500gm packs only go in a pouch (no outer box, no glue) with 9.5 g of Clear Reel 330mm - Plain each, so they
+# are copied from their own base BOM (routing RT-008: Inner packaging only, the pouch is the finished good)
+POUCH_BASE = {500: ("BOM-002-GCZ-500 bites to 500gm Pouch", "500gm")}
 OVERFILL_G = 3          # bites per pack = pack size + 3 g (100gm box: 0.103 kg, 50gm box: 0.053 kg)
 
 
@@ -111,6 +114,16 @@ def bites_qty(size: str, unit: str) -> str:
     n, u = parse_size(size)
     grams = float(n) * (1000 if u == "kg" else 1) + OVERFILL_G
     return B.fmt_qty(round(grams / 1000, 6) if (unit or "").strip().lower().startswith("kg") else grams)
+
+
+def size_g(size: str) -> int:
+    n, u = parse_size(size)
+    return int(round(float(n) * (1000 if u == "kg" else 1)))
+
+
+def plain_reel(name: str) -> str:
+    """Other brands (Frupia, Pulpito, ...) use the plain reel: 'Clear Reel 280mm - Printed' -> '... - Plain'."""
+    return re.sub(r"\bprinted\b", "Plain", name or "", flags=re.I)
 
 
 def is_bites(name: str, unit: str, old_fl: str) -> bool:
@@ -298,7 +311,20 @@ def make_pack_bom(page, run, req):
         raise E.Quit()
     run.log(f"{what} packing BOM: code {code}, name {name}")
 
+    want_item = rename(B.comp_name(base["item"] or ""))
+
+    def other_product(h):            # same short code, other flavour (Mango Chili / Mango Chaunsa are both MC)
+        return bool(h and base["item"] and B.comp_name(h["item"] or "").lower() != want_item.lower())
+
     hit = find_existing(page, run, code, name)
+    if other_product(hit):
+        run.log(f"{hit['code']} is already used for {hit['item']}, not {want_item}")
+        code = f"{code} - {' '.join(x for x in (new_fl, brand) if x) or size}"
+        run.log(f"{what} packing BOM code instead: {code}")
+        hit = find_existing(page, run, code, name)
+        if other_product(hit):
+            run.stopped = f"BOM {hit['code']} is for {hit['item']}, not {want_item}: give this BOM a new code"
+            raise E.Quit()
     if hit:
         run.ok("BOM already exists", f"{hit['code']} | {hit['name']} | {hit['item']}: not creating it again")
         return {"code": hit["code"], "name": hit["name"], "item": hit["item"], "created": False}
@@ -349,6 +375,8 @@ def make_pack_bom(page, run, req):
             want = rename(nm)
             if req.get("bites") and is_bites(nm, r["unit"], old_fl):     # e.g. the Frupia bites instead of the usual
                 want = B.comp_name(req["bites"])
+            if is_reel(nm, r["unit"]) and brand and brand.lower() != base_brand.lower():
+                want = plain_reel(want)                   # owner: only Khaso Aam packs use the printed reel
             swap_it = want.lower() != nm.lower()
             ask_q = size != base_size and r["role"].lower().startswith("input") and not has_size(nm, base_size)
             if not (swap_it or ask_q):
@@ -528,6 +556,10 @@ def run_packing(page, args, req, auto, io=None):
     try:
         base_size = nice_size(req.get("base_size") or DEFAULT_BASE_SIZE)
         size = nice_size(req.get("size") or base_size)
+        if (req.get("base") or "").strip().lower() in ("", DEFAULT_BASE.lower()) and size_g(size) in POUCH_BASE:
+            # pouch-only sizes have their own base (also when the form still shows the usual 100gm box base)
+            req = dict(req, base=POUCH_BASE[size_g(size)][0])
+            base_size = nice_size(POUCH_BASE[size_g(size)][1])
         flavour = " ".join(w[:1].upper() + w[1:] for w in str(req.get("flavour") or "").split())
         date = E.parse_date(req.get("date")) if str(req.get("date") or "").strip() else dt.date.today()
     except (SizeError, E.DataError) as e:
