@@ -121,6 +121,11 @@ def size_g(size: str) -> int:
     return int(round(float(n) * (1000 if u == "kg" else 1)))
 
 
+def plain_reel(name: str) -> str:
+    """Other brands (Frupia, Pulpito, ...) use the plain reel: 'Clear Reel 280mm - Printed' -> '... - Plain'."""
+    return re.sub(r"\bprinted\b", "Plain", name or "", flags=re.I)
+
+
 def is_bites(name: str, unit: str, old_fl: str) -> bool:
     """The bulk product being packed: weighed in kg/g and named bites/leather or after the flavour."""
     u = (unit or "").strip().lower()
@@ -370,6 +375,8 @@ def make_pack_bom(page, run, req):
             want = rename(nm)
             if req.get("bites") and is_bites(nm, r["unit"], old_fl):     # e.g. the Frupia bites instead of the usual
                 want = B.comp_name(req["bites"])
+            if is_reel(nm, r["unit"]) and brand and brand.lower() != base_brand.lower():
+                want = plain_reel(want)                   # owner: only Khaso Aam packs use the printed reel
             swap_it = want.lower() != nm.lower()
             ask_q = size != base_size and r["role"].lower().startswith("input") and not has_size(nm, base_size)
             if not (swap_it or ask_q):
