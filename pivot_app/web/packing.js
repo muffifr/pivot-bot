@@ -51,7 +51,7 @@ async function startList() {
   App.show('run');
 }
 function listCard() {
-  const ta = h('textarea', { rows: 8, placeholder: 'Paste rows from Excel: Date, Batch, Flavour, Pack size, Packed, Bites kg, Brand (blank = Khaso Aam)\n2026-08-25\t7860565F\tFalsa\t80gm\t210\t17.01\t', style: 'width:100%;font-family:monospace' }, L.text);
+  const ta = h('textarea', { id: 'pack-list-text', rows: 8, placeholder: 'Paste rows from Excel: Date, Batch, Flavour, Pack size, Packed, Bites kg, Brand (blank = Khaso Aam)\n2026-08-25\t7860565F\tFalsa\t80gm\t210\t17.01\t', style: 'width:100%;font-family:monospace' }, L.text);
   ta.oninput = () => { L.text = ta.value; keepL(); };
   const st = h('input', { type: 'text', value: L.start, inputmode: 'numeric', style: 'max-width:90px' });
   st.oninput = () => { L.start = st.value; keepL(); };
@@ -87,4 +87,27 @@ App.addTab({ id: 'packing', title: 'Packing', icon: 'box', after: 'boms', onShow
   gate(); App.tidyHints(view);
 } });
 App.on('state', gate); App.on('job', gate); App.on('browser', gate);
+// A packing list shipped with an update (e.g. the Aug-Nov catch-up): offered once when the app opens. Yes = the bot
+// opens Pivot if it is closed and runs the whole list in Auto mode by itself.
+async function offerPreset() {
+  const p = await App.api('/api/packing/preset');
+  if (!p || !p.ok || !p.id) return;
+  L.text = p.text; L.start = '1'; keepL();
+  const ta = document.getElementById('pack-list-text'); if (ta) ta.value = p.text;
+  const yes = await App.confirm('New packing list', `${p.title}\n\n${p.rows} work orders. Run them now?\n\nThe bot opens Pivot if it is closed and runs every row in Auto mode: packing BOM if missing, work order with the batch in Remarks, inner and box packaging. When the store has to issue materials it alerts you with the work order and its date and waits. The list stays on the Packing tab if you say Later.`, 'Run now');
+  await App.api('/api/packing/preset_seen', { id: p.id });
+  if (!yes) return App.toast('The list is on the Packing tab: press Run list when you are ready.', 6000);
+  if (!App.state.browser) {
+    App.opening = true; const o = await App.api('/api/open_browser', {});
+    if (o.ok === false) { App.opening = false; return App.toast(o.error, 8000); }
+    App.toast('Opening the Pivot browser, the list starts when it is ready...', 6000);
+    for (let i = 0; i < 180 && !App.state.browser; i++) await new Promise(r => setTimeout(r, 1000));
+    if (!App.state.browser) return App.toast('Pivot did not open: open it, then press Run list on the Packing tab.', 10000);
+  }
+  for (let i = 0; i < 60 && App.state.job === 'running'; i++) await new Promise(r => setTimeout(r, 1000));
+  const r = await App.api('/api/packing/list', { text: L.text, start: '1', auto: true });
+  if (!r.ok) return App.toast(r.error, 8000);
+  App.show('run');
+}
+setTimeout(() => offerPreset().catch(() => {}), 2500);
 })();

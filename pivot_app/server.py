@@ -1162,6 +1162,39 @@ def api_packing_list(q, body):
     return {"ok": True, "rows": len(rows)}
 
 
+@route("GET", "/api/packing/preset")
+def api_packing_preset(q, body):
+    """The first packing list shipped with an update that this app has not offered yet (see packing.presets)."""
+    from . import packing as P
+    f = DATA / "packing_presets_seen.json"
+    try:
+        seen = set(json.loads(f.read_text(encoding="utf-8"))) if f.exists() else set()
+    except ValueError:
+        seen = set()
+    for p in P.presets():
+        if p["id"] in seen:
+            continue
+        try:
+            n = len(P.parse_list(p["text"]))
+        except E.DataError as e:
+            return {"ok": False, "error": f"packing list {p['id']}: {e}"}
+        return {"ok": True, "id": p["id"], "title": p["title"], "text": p["text"], "rows": n}
+    return {"ok": True, "id": ""}
+
+
+@route("POST", "/api/packing/preset_seen")
+def api_packing_preset_seen(q, body):
+    f = DATA / "packing_presets_seen.json"
+    try:
+        seen = json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
+    except ValueError:
+        seen = []
+    if body.get("id") and body["id"] not in seen:
+        seen.append(body["id"])
+        f.write_text(json.dumps(seen), encoding="utf-8")
+    return {"ok": True}
+
+
 @route("POST", "/api/answer")
 def api_answer(q, body):
     CORE.send({"cmd": "answer", "id": body["id"], "value": body.get("value", "")})

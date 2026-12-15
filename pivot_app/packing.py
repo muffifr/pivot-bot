@@ -617,6 +617,20 @@ LIST_COLS = ("date", "batch", "flavour", "size", "qty", "bites_kg", "brand")
 LIST_WAIT_MINUTES = 24 * 60     # in a list the store issues materials as the bot goes: wait up to a day per work order
 
 
+PRESET_DIR = __import__("pathlib").Path(__file__).resolve().parent / "packing_lists"
+
+
+def presets() -> list:
+    """Packing lists shipped with an update (pivot_app/packing_lists/*.txt): [{id, title, text}], oldest name first.
+    A line '# title: ...' names the list; other lines starting with # are skipped."""
+    out = []
+    for f in sorted(PRESET_DIR.glob("*.txt")) if PRESET_DIR.is_dir() else []:
+        lines = f.read_text(encoding="utf-8").splitlines()
+        title = next((ln.split(":", 1)[1].strip() for ln in lines if ln.lower().startswith("# title:")), f.stem)
+        out.append({"id": f.stem, "title": title, "text": "\n".join(ln for ln in lines if not ln.startswith("#"))})
+    return out
+
+
 def parse_list(text: str) -> list:
     """Rows pasted from Excel (tab separated) or typed (comma separated), in the order
     Date, Batch, Flavour, Pack size, Packed, Bites kg, Brand. A header row and blank rows are skipped.
