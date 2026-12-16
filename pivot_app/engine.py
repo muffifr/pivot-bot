@@ -691,7 +691,10 @@ def type_full(field, text, delay=15):
     """Type `text` into a search/filter box and make sure ALL of it is there. Pivot redraws while you type (it searches
     after each key), which can drop the end of the text; then set the whole value at once and check again."""
     field.fill("")
-    field.press_sequentially(text, delay=delay)
+    try:
+        field.press_sequentially(text, delay=delay)
+    except Exception:           # a slow page redraw can time out the typing: the fill below sets the whole value
+        pass
     for _ in range(3):
         nap(0.3)
         try:
