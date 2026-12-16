@@ -427,21 +427,47 @@ def ping_payload():
 SOUND_EXTS = (".mp3", ".wav", ".ogg", ".m4a", ".aac", ".opus", ".webm", ".flac")
 
 
+def _sound_meta() -> dict:
+    try:
+        m = json.loads((DATA / "alert_sound.json").read_text(encoding="utf-8"))
+        return m if isinstance(m, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def custom_sound():
-    for f in sorted(DATA.glob("alert_sound.*")):
+    """Your own alert sound, or None for the default. alert_sound.json says which: Windows can refuse to delete a file
+    that is still open somewhere (an antivirus scan, the sound playing), so a reset must not depend on deleting it."""
+    m = _sound_meta()
+    if m.get("default"):
+        return None
+    if m.get("file"):
+        f = DATA / Path(str(m["file"])).name
+        return f if f.is_file() and f.suffix.lower() in SOUND_EXTS else None
+    for f in sorted(DATA.glob("alert_sound*")):                 # older versions kept no "file" in the json
         if f.suffix.lower() in SOUND_EXTS:
             return f
     return None
 
 
+def _drop_old_sounds(keep=None):
+    """Delete the sound files we no longer use; one still open stays and goes next time."""
+    for f in DATA.glob("alert_sound*"):
+        if f.suffix.lower() in SOUND_EXTS and f.name != keep:
+            try:
+                f.unlink()
+            except OSError:
+                pass
+
+
+def _sound_changed():
+    CORE.publish({"type": "sound", "custom": bool(custom_sound())})   # every open window loads the new sound now
+
+
 @route("GET", "/api/sound")
 def api_sound_info(q, body):
     f = custom_sound()
-    try:
-        name = json.loads((DATA / "alert_sound.json").read_text(encoding="utf-8")).get("name") if f else ""
-    except (OSError, ValueError):
-        name = f.name if f else ""
-    return {"custom": bool(f), "name": name or ""}
+    return {"custom": bool(f), "name": (_sound_meta().get("name") or f.name) if f else ""}
 
 
 @route("POST", "/api/sound")
@@ -457,24 +483,20 @@ def api_sound_save(q, body):
         return {"ok": False, "error": "The file could not be read."}
     if not data or len(data) > 8 * 1024 * 1024:
         return {"ok": False, "error": "The file is empty or bigger than 8 MB."}
-    for f in DATA.glob("alert_sound.*"):
-        try:
-            f.unlink()
-        except OSError:
-            pass
-    (DATA / f"alert_sound{ext}").write_bytes(data)
-    (DATA / "alert_sound.json").write_text(json.dumps({"name": name}), encoding="utf-8")
+    fn = f"alert_sound_{int(time.time() * 1000)}{ext}"     # a new name each time: never writes over a file in use
+    (DATA / fn).write_bytes(data)
+    (DATA / "alert_sound.json").write_text(json.dumps({"name": name, "file": fn}), encoding="utf-8")
+    _drop_old_sounds(keep=fn)
+    _sound_changed()
     return {"ok": True, "name": name}
 
 
 @route("POST", "/api/sound/reset")
 def api_sound_reset(q, body):
-    for f in DATA.glob("alert_sound.*"):
-        try:
-            f.unlink()
-        except OSError:
-            pass
-    return {"ok": True}
+    (DATA / "alert_sound.json").write_text(json.dumps({"default": True}), encoding="utf-8")
+    _drop_old_sounds()
+    _sound_changed()
+    return {"ok": True, "custom": bool(custom_sound())}
 
 
 @route("GET", "/api/state")

@@ -153,15 +153,18 @@ function updateHeader() {
 const Sound = {
   on: true, ctx: null,
   unlock() { try { this.ctx ||= new (window.AudioContext || window.webkitAudioContext)(); if (this.ctx.state === 'suspended') this.ctx.resume(); } catch (e) {} },
-  clip: null, playingUntil: 0,
+  clip: null, playingUntil: 0, gen: 0,
   async loadClip() {                                    // the materials sound (pivot_app/web/sounds/materials.mp3)
     if (this.clip || !this.ctx) return this.clip;
-    try { const r = await fetch('/sound?v=' + Date.now(), { cache: 'no-store' }); this.clip = await this.ctx.decodeAudioData(await r.arrayBuffer()); } catch (e) { this.clip = null; }
-    return this.clip;
+    const gen = this.gen;                               // the sound changed while this was loading: drop the old one
+    let clip = null;
+    try { const r = await fetch('/sound?v=' + Date.now(), { cache: 'no-store' }); clip = await this.ctx.decodeAudioData(await r.arrayBuffer()); } catch (e) {}
+    if (gen !== this.gen) return this.loadClip();
+    return (this.clip = clip);
   },
   cur: null,
   stop() { try { if (this.cur) this.cur.stop(); } catch (e) {} this.cur = null; this.playingUntil = 0; },   // silence it now
-  reload() { this.stop(); this.clip = null; },
+  reload() { this.stop(); this.clip = null; this.gen++; },
   async play() {
     this.unlock(); const c = this.ctx; if (!c) return;
     if (c.currentTime < this.playingUntil) return;      // still playing: do not stack them
@@ -191,6 +194,10 @@ $('#btn-sound').onclick = async () => {
   await App.api('/api/settings', { sound_alerts: Sound.on }); App.toast(Sound.on ? 'Sound on: plays on every materials check' : 'Sound off');
 };
 App.on('job', ev => { if (ev.state !== 'running') Sound.stop(); });   // the run ended: no more alarm
+App.on('sound', ev => {                                 // a new sound was chosen (any window): use it from now on, also mid-run
+  const wasPlaying = !!Sound.cur; Sound.reload();
+  if (wasPlaying && Sound.on) Sound.play();             // the alarm was going: carry on with the new sound
+});
 App.on('alert', ev => {
   if (ev.kind === 'materials_ok') { Sound.stop(); App.toast('Materials approved: the bot goes on', 5000); return; }
   if (ev.kind && ev.kind !== 'materials') return;
@@ -717,7 +724,10 @@ App.addTab({ id: 'settings', title: 'Settings', render(view) {
     const soundField = h('div', { class: 'field' }, h('span', {}, 'Alert sound (materials requests)'),
       h('div', { class: 'toolbar' }, h('button', { class: 'btn small', onclick: () => { App.sound.reload(); App.sound.play(); } }, '▶ Play'),
         h('button', { class: 'btn small', onclick: () => sndFile.click() }, 'Choose sound...'),
-        h('button', { class: 'btn small', onclick: async () => { await App.api('/api/sound/reset', {}); App.sound.reload(); sndInfo(); App.toast('Back to the default sound'); } }, 'Use the default'), sndName, sndFile),
+        h('button', { class: 'btn small', onclick: async () => {
+          const r = await App.api('/api/sound/reset', {}); App.sound.reload(); sndInfo();
+          if (r.ok === false || r.custom) return App.toast('Could not switch to the default sound' + (r.error ? ': ' + r.error : ''), 7000);
+          App.toast('Back to the default sound'); App.sound.play(); } }, 'Use the default'), sndName, sndFile),
       h('div', { class: 'hint' }, 'Your file is kept with your data: updates do not replace it.'));
     cards.general.replaceChildren(h('h3', {}, 'General'), soundField,
       h('label', { class: 'field' }, h('span', {}, 'Mode when the app starts'), dm),
