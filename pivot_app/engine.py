@@ -773,7 +773,8 @@ def toast(page) -> str:
 
 
 def bom_text(page) -> str:
-    return re.sub(r"^\s*BOM\s*|\s*BOM\s*$", "", read_field(page, "BOM"), flags=re.I).strip()
+    # the field's label 'BOM' (not the 'BOM' that starts a code like 'BOM-002-MC-100 ...')
+    return re.sub(r"^\s*BOM(?![-\w])\s*|\s*(?<![-\w])BOM\s*$", "", read_field(page, "BOM"), flags=re.I).strip()
 
 
 def choose_default_bom(page, run):
@@ -1263,6 +1264,7 @@ def update_bom_cost(page, run):
                    "press Update cost, come back to this work order, then continue.")
         return
     code = re.split(r"\s+[—–]\s+", code)[0].strip()
+    code = re.sub(r"\s+v\d+\s*$", "", code)          # the work order shows the version: 'BOM-002-... v1'
     run.log(f"no cost price: pressing Update cost on BOM {code}")
     B.open_boms(page, run, getattr(run.args, "boms_url", "") or B.DEFAULT_BOMS_URL)
     row = B.find_base(page, run, code)

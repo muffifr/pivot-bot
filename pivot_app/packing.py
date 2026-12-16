@@ -607,12 +607,70 @@ def run_packing(page, args, req, auto, io=None):
     return run
 
 
+def open_wo(page, run, args, docno):
+    """Open work order `docno` from the work order list (search, then its link)."""
+    url = (getattr(args, "work_orders_url", "") or E.DEFAULT_WO_URL).rstrip("/")
+    page.goto(url)
+    try:
+        page.wait_for_load_state("networkidle", timeout=15000)
+    except Exception:
+        pass
+    box = E.until(lambda: B._visible_first(page.get_by_label(re.compile(r"^\s*search", re.I)))
+                  or B._visible_first(page.get_by_placeholder(re.compile("search", re.I))), 20)
+    if not box:
+        run.stopped = f"no Search box on the work order list: open {docno} yourself and press Finish open work order"
+        raise E.Quit()
+    E.type_full(box, docno)
+    link = page.locator("table tbody tr a").filter(has_text=re.compile(rf"^\s*{re.escape(docno)}\s*$"))
+    if not E.until(lambda: link.count() > 0 and link.first.is_visible(), 20):
+        run.stopped = f"work order {docno} not found in Pivot's work order list"
+        raise E.Quit()
+    link.first.click()
+    if not E.until(lambda: page.get_by_role("button", name=re.compile(r"OP-\d+")).count() > 0, 30):
+        run.stopped = f"{docno} shows no steps: is it Released?"
+        raise E.Quit()
+    run.ok("work order open", docno)
+
+
+def _list_record_file():
+    import os, sys
+    from pathlib import Path
+    d = os.environ.get("PIVOT_APP_DATA")
+    p = Path(d) if d else (Path(sys.executable).parent if getattr(sys, "frozen", False) else Path.cwd()) / "pivot_data"
+    p.mkdir(parents=True, exist_ok=True)
+    return p / "packing_list_wos.json"
+
+
+def list_record() -> dict:
+    """Packing list rows already started: 'date|batch|flavour|size' -> {wo, done}. A rerun finishes that work order
+    (or skips the row when done) instead of making a second work order."""
+    import json
+    try:
+        return json.loads(_list_record_file().read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_list_record(rec: dict):
+    import json
+    try:
+        _list_record_file().write_text(json.dumps(rec, indent=1), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def row_key(r) -> str:
+    return f"{r['date']}|{r['batch']}|{r['flavour'].lower()}|{r['size']}"
+
+
 def finish_open(page, args, req, auto, io=None):
     """'Finish the open packing work order': the work order open in the Pivot browser (released, e.g. inner packaging
     done earlier); runs every step that is not Completed yet with the packed quantity as output."""
     run = E.Run(args, auto, io)
-    run.log("Packing: finishing the open work order")
+    run.log("Packing: finishing " + (f"work order {req['wo']}" if req.get("wo") else "the open work order"))
     try:
+        if req.get("wo"):
+            open_wo(page, run, args, req["wo"])
         if not E.until(lambda: page.get_by_role("button", name=re.compile(r"OP-\d+")).count() > 0, 8):
             run.stopped = "no steps on this page: open the RELEASED packing work order in the Pivot browser first"
             raise E.Quit()
@@ -655,7 +713,7 @@ def finish_open(page, args, req, auto, io=None):
 
 # ----------------------------------------------------------------------------- packing list (many jobs, one after another)
 
-LIST_COLS = ("date", "batch", "flavour", "size", "qty", "bites_kg", "brand")
+LIST_COLS = ("date", "batch", "flavour", "size", "qty", "bites_kg", "brand", "wo")   # wo: optional, an existing work order to finish
 LIST_WAIT_MINUTES = 24 * 60     # in a list the store issues materials as the bot goes: wait up to a day per work order
 
 
@@ -701,6 +759,9 @@ def parse_list(text: str) -> list:
                 raise E.DataError(f"line {n}: {what} '{r[k]}' is not a number above 0")
         if not r["batch"]:
             raise E.DataError(f"line {n}: no batch number")
+        if r["wo"] and not re.fullmatch(r"WO-\d{4}-\d+", r["wo"].strip().upper()):
+            raise E.DataError(f"line {n}: work order '{r['wo']}' is not like WO-2026-080001")
+        r["wo"] = r["wo"].strip().upper()
         r["date"] = d.isoformat()
         r["line"] = n
         rows.append(r)
@@ -743,7 +804,23 @@ def run_list(page_fn, args, rows, auto, io, start=1, on_row=None):
         tag = f"row {i}/{total}, {r['flavour']} {r['size']}, WO date {r['date']}, batch {r['batch']}"
         req = dict(flavour=r["flavour"], size=r["size"], qty=r["qty"], bites_kg=r["bites_kg"], brand=r.get("brand", ""),
                    batch=r["batch"], date=r["date"], steps="all")
-        run = run_packing(page_fn(), args, req, auto, io=ListIO(io, tag))
+        rec = list_record()
+        seen = rec.get(row_key(r)) or {}
+        if seen.get("done"):
+            print(f"=== Packing list row {i}/{total}: already done ({seen.get('wo')}), skipped", flush=True)
+            done += 1
+            continue
+        wo = r.get("wo") or seen.get("wo") or ""
+        if wo:                                   # started before: finish that work order, never make a second one
+            print(f"=== Packing list row {i}/{total}: finishing {wo} (started earlier)", flush=True)
+            run = finish_open(page_fn(), args, dict(req, wo=wo), auto, io=ListIO(io, tag))
+            run.docno = wo if not str(run.docno).startswith("WO-") else run.docno
+        else:
+            run = run_packing(page_fn(), args, req, auto, io=ListIO(io, tag))
+        if str(run.docno).startswith("WO-"):
+            rec = list_record()
+            rec[row_key(r)] = {"wo": run.docno, "done": str(run.stopped).startswith("finished")}
+            save_list_record(rec)
         if on_row:
             on_row(i, r, run)
         if not str(run.stopped).startswith("finished"):
