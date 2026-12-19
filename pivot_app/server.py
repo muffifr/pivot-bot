@@ -1769,7 +1769,7 @@ class Handler(BaseHTTPRequestHandler):
             f = custom_sound()
             if f:
                 return self._send(200, f.read_bytes(), mimetypes.guess_type(str(f))[0] or "audio/mpeg")
-            return self._static(WEB, "sounds/materials.mp3")
+            return self._send(404, {"error": "no sound file: the app plays its built-in alarm"})
         if not u.path.startswith("/api/"):
             return self._send(404, {"error": "not found"})
         if (self.headers.get("X-Token") or (q.get("token") or [""])[0]) != TOKEN:
@@ -1843,6 +1843,7 @@ def open_app_window(url: str) -> bool:
     if exe:
         args = [exe, f"--app={url}", f"--user-data-dir={DATA / 'ui_profile'}", "--window-size=1400,920",
                 "--no-first-run", "--no-default-browser-check", "--disable-session-crashed-bubble",
+                "--autoplay-policy=no-user-gesture-required",   # the materials alarm rings even if nobody clicked the window yet
                 # lighter: none of the browser's own background work (updates, sync, translate, shopping, suggestions)
                 "--disable-background-networking", "--disable-component-update", "--disable-sync",
                 "--disable-default-apps", "--disable-extensions", "--no-pings", "--disable-breakpad",

@@ -154,11 +154,11 @@ const Sound = {
   on: true, ctx: null,
   unlock() { try { this.ctx ||= new (window.AudioContext || window.webkitAudioContext)(); if (this.ctx.state === 'suspended') this.ctx.resume(); } catch (e) {} },
   clip: null, playingUntil: 0, gen: 0,
-  async loadClip() {                                    // the materials sound (pivot_app/web/sounds/materials.mp3)
+  async loadClip() {                                    // your own sound; none chosen -> null, and play() rings the built-in alarm
     if (this.clip || !this.ctx) return this.clip;
     const gen = this.gen;                               // the sound changed while this was loading: drop the old one
     let clip = null;
-    try { const r = await fetch('/sound?v=' + Date.now(), { cache: 'no-store' }); clip = await this.ctx.decodeAudioData(await r.arrayBuffer()); } catch (e) {}
+    try { const r = await fetch('/sound?v=' + Date.now(), { cache: 'no-store' }); if (!r.ok) throw r.status; clip = await this.ctx.decodeAudioData(await r.arrayBuffer()); } catch (e) {}
     if (gen !== this.gen) return this.loadClip();
     return (this.clip = clip);
   },
@@ -172,7 +172,7 @@ const Sound = {
     if (clip) { const src = c.createBufferSource(); src.buffer = clip; src.connect(c.destination); src.start(); this.cur = src; src.onended = () => { if (this.cur === src) this.cur = null; }; this.playingUntil = c.currentTime + clip.duration; return; }
     this.beep();
   },
-  beep() {                                              // fallback if the sound file cannot be loaded
+  beep() {                                              // the default alarm (also if your file cannot be loaded)
     const c = this.ctx; if (!c) return;
     const t0 = c.currentTime + 0.05, out = c.createGain(); out.gain.value = 1; out.connect(c.destination);
     for (let i = 0; i < 6; i++) {                       // 3 x two-tone alarm, about 1.8 s
