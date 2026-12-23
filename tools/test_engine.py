@@ -102,16 +102,87 @@ def test_skip_step_the_order_lacks(page):
     raise AssertionError("a missing Mixing step did not stop the run")
 
 
-def test_machine_refused(page):
-    serve(page, card("MIXING", "Pending", '<button onclick="d.hidden=false">Start setup</button>', """
+def test_machine_record(page):
+    """MC-01 is refused once; the next step goes straight to a free machine, and never leaves MC-01 out for good."""
+    html = card("MIXING", "Pending", '<button onclick="d.hidden=false">Start setup</button>', """
       <div id=e></div><div role=dialog id=d hidden><input role=combobox><div role=listbox>
       <div role=option onclick="m=0">MC-01 — MIXER 01</div><div role=option onclick="m=1">MC-07 — DRYER 02</div></div>
-      <button onclick="d.hidden=true;if(m)st.textContent='In setup';else e.innerHTML='<div class=\\'v-alert text-error\\'>Machine is busy</div>'">Confirm</button></div>"""))
+      <button onclick="d.hidden=true;if(m)st.textContent='In setup';else e.innerHTML='<div class=\\'v-alert text-error\\'>Machine is busy</div>'">Confirm</button></div>""")
+    for tries in (2, 1):
+        serve(page, html)
+        run = new_run()
+        o = op("mixing", "Mixing")
+        hdr, c = E.op_card(page, o)
+        assert "DRYER 02" in E.setup_with_retry(page, run, o, c, hdr)
+        log = (run.dir / "run.log").read_text(encoding="utf-8")
+        assert log.count("trying machine") == tries, log
+        rec = E.machine_record()
+        assert (rec["MC-01"]["state"], rec["MC-01"]["why"], rec["MC-07"]["state"]) == ("refused", "Machine is busy", "ours")
+        E.save_machine(run, "MC-07 — DRYER 02", "free")
+    rec = E.machine_record()
+    cands = [(0, "MC-01 — MIXER 01", False), (1, "MC-07 — DRYER 02", False)]
+    first = lambda **k: E.machine_order(cands, o, rec=rec, **k)[0][0]
+    assert len(E.machine_order(cands, o, rec=rec)) == 2 and first() == 1 and first(requested="MC-01") == 0
+    rec["MC-01"]["at"] = "2020-01-01T00:00:00"                                  # refused long ago: worth another try
+    assert first() == 0
+
+
+SHORT = """<table><thead><tr><th>Item</th><th>Actual output</th></tr></thead><tr><td>Pulp</td><td><input></td></tr></table>
+  <p>Expected ideal 400 (min 350). Actual 5.</p><div id=y %s><label for=r>Yield shortfall reason</label><textarea id=r></textarea></div>
+  <button onclick="if(!r.value){y.hidden=false;return} v=b.querySelector('input').value;b.querySelector('td+td').textContent=v;
+  y.remove();this.remove();st.textContent='Completed';b.insertAdjacentHTML('beforeend','<p>Yield shortfall — next operation blocked until approved. Reason: x</p>')">Complete</button>"""
+
+
+class Answers(IO):
+    def __init__(self, *a): self.a, self.asked = list(a), []
+
+    def ask(self, kind, text, *a, **k):
+        self.asked.append(text)
+        return self.a.pop(0)
+
+
+def test_shortfall_reason(page):
+    for hidden in ("", "hidden"):                # the box is there before Complete, or only after it
+        serve(page, card("DECANTING", "Running", SHORT % hidden))
+        run = new_run()
+        run.io = Answers("", "Light drums")      # an empty answer is asked again
+        assert E.run_operation(page, run, op("decanting", "Decanting"), None) == [("Pulp", Decimal(5))]
+        assert len(run.io.asked) == 2 and "min 350" in run.io.asked[0]
+        assert "shortfall_reason Light drums" in (run.dir / "run.log").read_text(encoding="utf-8")
+    serve(page, card("DECANTING", "Running", SHORT % ""))
     run = new_run()
-    o = op("mixing", "Mixing")
+    run.io = Answers("q")
+    try:
+        E.run_operation(page, run, op("decanting", "Decanting"), None)
+    except E.Quit:
+        assert "no reason" in run.stopped and "Running" in page.inner_text("#h")
+        return
+    raise AssertionError("Stop did not stop")
+
+
+def test_shortfall_waits_for_approval(page):
+    done = '<table><tr><th>Item</th><th>Actual output</th></tr><tr><td>Pulp</td><td>5</td></tr></table>'
+    loads = []
+
+    def html():
+        loads.append(1)
+        return card("DECANTING", "Completed", done + ("" if len(loads) > 2 else "<p>next operation blocked until approved.</p>"))
+    serve(page, html)
+    run = new_run()
+    run.io = Answers("done", "done")             # the first "approved" came too early
+    o = op("decanting", "Decanting")
     hdr, c = E.op_card(page, o)
-    assert "DRYER 02" in E.setup_with_retry(page, run, o, c, hdr)
-    assert "Machine is busy" in run.warnings[0] and "DRYER 02" in run.warnings[0]
+    E.yield_approval(page, run, hdr, c, o)
+    assert len(run.io.asked) == 2 and len(loads) == 3
+    loads.clear()
+    serve(page, html)
+    run.io = Answers("q")
+    try:
+        E.operations(page, run, dict(ops=[o, op("mixing", "Mixing")]))
+    except E.Quit:
+        assert "not approved" in run.stopped
+        return
+    raise AssertionError("went on without the approval")
 
 
 def test_password_not_saved(page):

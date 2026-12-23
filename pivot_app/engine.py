@@ -560,7 +560,7 @@ class ConsoleIO:
     def alert(self, kind, text=""):
         print("\a", end="", flush=True)          # terminal bell
 
-    def ask(self, kind, text, choices=None, allow_text=False):
+    def ask(self, kind, text, choices=None, allow_text=False, placeholder="", default=None):
         print("\n>>> " + text)
         for v, label in (choices or []):
             print(f"      [{v}]  {label}")
@@ -1084,10 +1084,53 @@ def machine_matches(want, text) -> bool:
     return bool(tw) and all(t in tt for t in tw)
 
 
-def machine_order(cands, op, requested=None):
-    """Your machine first, then preferred type (free), any free one, then ones that look occupied."""
-    free = [(i, t) for i, t, dis in cands if not dis]
-    busy = [(i, t) for i, t, dis in cands if dis]
+def _machines_file():
+    from . import packing as P
+    return P._list_record_file().with_name("machines.json")
+
+
+def machine_record() -> dict:
+    """Which machines are free: 'MC-05' -> {name, state, wo, why, at}. state: 'free', 'ours' (set up by the bot for work
+    order `wo`, not completed yet) or 'refused' (Pivot did not accept it). Kept between runs."""
+    try:
+        rec = json.loads(_machines_file().read_text(encoding="utf-8"))
+        return rec if isinstance(rec, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_machine(run, name, state, why=""):
+    m = re.match(r"MC-\d+", name or "")
+    if not m:
+        return
+    rec = machine_record()
+    rec[m.group()] = {"name": name, "state": state, "wo": run.docno, "why": why,
+                      "at": dt.datetime.now().isoformat(timespec="seconds")}
+    try:
+        _machines_file().write_text(json.dumps(rec, indent=1, ensure_ascii=False), encoding="utf-8")
+    except OSError as e:
+        run.log(f"could not save the machine record: {e}")
+
+
+def machine_in_use(rec, text) -> int:
+    """0 = free or not known, 1 = set up by the bot and not completed, 2 = refused in the last day (then tried again)."""
+    m = re.match(r"MC-\d+", text or "")
+    r = rec.get(m.group(), {}) if m else {}
+    if r.get("state") == "refused":
+        return 2 if r.get("at", "") > (dt.datetime.now() - dt.timedelta(days=1)).isoformat() else 0
+    return 1 if r.get("state") == "ours" else 0
+
+
+def card_machine(card) -> str:
+    m = re.search(r"Selected machine:\s*(MC-\d+[^\n]*)", card.inner_text())
+    return norm(m.group(1)) if m else ""
+
+
+def machine_order(cands, op, requested=None, rec=None):
+    """Your machine first, then preferred type (free), any free one, then ones in use by the record or the list."""
+    used = {t: machine_in_use(rec or {}, t) for _, t, _ in cands}
+    free = [(i, t) for i, t, dis in cands if not dis and not used[t]]
+    busy = sorted([(i, t) for i, t, dis in cands if dis or used[t]], key=lambda x: used[x[1]])
     order = []
 
     def add(lst):
@@ -1101,8 +1144,6 @@ def machine_order(cands, op, requested=None):
     for kw in prefs:
         add([(i, t) for i, t in free if kw.lower() in t.lower()])
     add(free)
-    for kw in prefs:
-        add([(i, t) for i, t in busy if kw.lower() in t.lower()])
     add(busy)
     return order
 
@@ -1121,6 +1162,10 @@ def setup_with_retry(page, run, op, card, hdr):
     keep trying machines one after another until Pivot accepts one."""
     tried, requested, why_not = [], op.get("machine"), ""
     fallback_ok = (not requested) or run.auto
+    rec = machine_record()
+    used = sorted(k for k in rec if machine_in_use(rec, k))
+    if used:
+        run.log(f"machine record: in use {', '.join(used)}; free {', '.join(sorted(set(rec) - set(used))) or 'none known'}")
     for attempt in range(1, 40):
         dlg = dialog(page)
         if not (dlg.count() and dlg.is_visible()):
@@ -1137,7 +1182,7 @@ def setup_with_retry(page, run, op, card, hdr):
             requested = ask_machine(run, why)
             fallback_ok = requested is None
             continue
-        order = [(i, t) for i, t in machine_order(cands, op, requested) if t not in tried]
+        order = [(i, t) for i, t in machine_order(cands, op, requested, rec) if t not in tried]
         if not order:
             break
         if requested and not fallback_ok and not machine_matches(requested, order[0][1]):
@@ -1162,16 +1207,13 @@ def setup_with_retry(page, run, op, card, hdr):
         if res == "msg":                      # a message popped up: it may be a success note, give the status a moment
             res = "ok" if until(lambda: op_state(hdr) != "pending", 2.5) else None
         if res == "ok":
+            save_machine(run, name, "ours")
             if requested and not machine_matches(requested, name):
                 run.warnings.append(f"{op['code']} {op['name']}: you asked for {requested} but {name} was used")
                 run.log("WARNING: " + run.warnings[-1])
-            prefs = MACHINE_PREF.get(op["key"], [])
-            if not requested and prefs and not any(kw.lower() in name.lower() for kw in prefs):
-                run.warnings.append(f"{op['code']} {op['name']} is on {name}: Pivot refused every {prefs[0]} "
-                                    f"({why_not or 'no reason shown'}). An unfinished work order may still hold them")
-                run.log("WARNING: " + run.warnings[-1])
             return name
         why_not = seen["msg"] or page_error(page) or why_not
+        save_machine(run, name, "refused", why_not)
         run.log(f"machine {name} was not accepted ({why_not or 'no change on screen'}); trying the next machine")
     run.manual(page, f"machine_{op['key']}", f"None of the machines worked. Tried: {tried}. "
                f"Pick one yourself and confirm the dialog.")
@@ -1281,6 +1323,46 @@ def click_complete(page, run, button, op) -> str:
             return f"error {r.status}"
     except Exception:
         return ""                      # no request seen: the Completed check below decides
+
+
+def shortfall_box(card):
+    """Pivot's empty 'Yield shortfall reason' box (shown when the output is under its minimum), or None."""
+    box = card.get_by_label(re.compile(r"shortfall reason", re.I)).first
+    return box if box.count() and box.is_visible() and not box.input_value().strip() else None
+
+
+def shortfall_reason(run, card, op) -> bool:
+    """Pivot completes a low output only with a reason: ask for it, in auto mode too (never made up). -> True if filled."""
+    box = shortfall_box(card)
+    if box is None:
+        return False
+    m = re.search(r"Expected ideal[^\n]*", card.inner_text())
+    while not op.get("shortfall"):               # asked once per step
+        a = str(run.io.ask("text", f"{run.docno} {op['code']} {op['name']}: the output is under Pivot's minimum. "
+                           f"{norm(m.group()) if m else ''}\nWhy is it short? Pivot needs a reason to complete this step.",
+                           [("q", "Stop here (resume later)")], allow_text=True,
+                           placeholder="Reason, e.g. drums weighed less than 200 kg") or "").strip()
+        if a.lower() == "q":
+            run.stopped = f"you stopped at {op['code']} {op['name']} (no reason for the low output): resume later"
+            raise Quit()
+        op["shortfall"] = a
+    box.fill(op["shortfall"], timeout=5000)
+    box.press("Tab")
+    run.ok(f"{op['code']}:shortfall_reason", op["shortfall"])
+    return True
+
+
+def yield_approval(page, run, hdr, card, op):
+    """A low output blocks the next step until someone approves it in Pivot. The bot never submits or approves it."""
+    blocked = lambda: re.search(r"blocked until approved", card.inner_text(), re.I)
+    while until(blocked, 5 if op.get("shortfall") else 0.1):
+        a = run.io.ask("manual", f"{run.docno} {op['code']} {op['name']}: Pivot blocks the next step until the low output is "
+                       f"approved. In Pivot press 'Submit yield override for approval', get it approved, then continue.",
+                       [("done", "Approved, continue"), ("q", "Stop here (resume later)")])
+        if a == "q":
+            run.stopped = f"the low output of {op['code']} {op['name']} is not approved in Pivot yet: resume once it is"
+            raise Quit()
+        reload_card(page, run, hdr)
 
 
 def update_bom_cost(page, run):
@@ -1470,13 +1552,18 @@ def run_operation(page, run, op, prev):
         if b.is_visible() and n and comp.search(n) and not skip_names.search(n) and "OP-" not in n:
             cands.append(b)
     if len(cands) == 1:
+        shortfall_reason(run, card, op)
         err = click_complete(page, run, cands[0], op)
+        until(lambda: op_state(hdr) == "completed" or shortfall_box(card), 3 if err else 10)
+        if op_state(hdr) != "completed" and shortfall_reason(run, card, op):     # the box came up only after Complete
+            err = click_complete(page, run, cands[0], op)
         if re.search(r"cost price", err, re.I):
             # Pivot: "Item 'SFG156' has no cost price ...": press Update cost on the BOM in use, then try again
             run.log(f"Pivot did not complete {op['name']}: {err}")
             update_bom_cost(page, run)
             hdr, card = op_card(page, op)
             ensure_open(hdr)
+            shortfall_reason(run, card, op)
             b = next((card.get_by_role("button", name=re.compile(r"^\s*complete\s*$", re.I)).nth(i)
                       for i in range(card.get_by_role("button", name=re.compile(r"^\s*complete\s*$", re.I)).count())), None)
             err = click_complete(page, run, b, op) if b is not None and b.is_visible() else "no Complete button after Update cost"
@@ -1489,6 +1576,7 @@ def run_operation(page, run, op, prev):
     if not until(lambda: op_state(hdr) == "completed", 30):
         run.manual(page, f"notdone_{op['key']}", f"{op['name']} does not show Completed. Check/complete it.")
     ensure_open(hdr)
+    save_machine(run, card_machine(card) or machine, "free")
 
     def matches(outs):
         if not outs or any(a is None for _, a in outs):
@@ -1645,6 +1733,12 @@ def operations(page, run, plan):
             if outs:
                 prev = outs
                 outs_by_key[op["key"]] = outs
+            m = card_machine(card)
+            r = machine_record().get(m[:5], {})
+            if r.get("state") == "ours" and r.get("wo") == run.docno:     # completed by hand since the bot set it up
+                save_machine(run, m, "free")
+            if op is not plan["ops"][-1]:
+                yield_approval(page, run, hdr, card, op)
             continue
         if st == "skipped":
             run.results.append((op["code"], op["name"], "ALREADY SKIPPED", "", "", ""))
@@ -1682,6 +1776,8 @@ def operations(page, run, plan):
         if res:
             prev = res
             outs_by_key[op["key"]] = res
+        if op is not plan["ops"][-1]:
+            yield_approval(page, run, hdr, card, op)
 
 
 def report(run, plan, extra=""):
