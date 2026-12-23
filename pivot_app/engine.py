@@ -521,7 +521,7 @@ INVENTORY_JS = """() => {
    if(!vis(e)) return;
    const label=(e.labels&&e.labels[0]?e.labels[0].innerText:'')||e.getAttribute('aria-label')||e.placeholder||'';
    out.push([e.tagName.toLowerCase(), e.getAttribute('role')||e.type||'', (e.innerText||'').trim().replace(/\\s+/g,' ').slice(0,70),
-             label.trim().slice(0,40), (e.value!==undefined&&e.tagName!=='BUTTON')?String(e.value).slice(0,40):'', e.disabled?'DISABLED':'']);
+             label.trim().slice(0,40), e.type==='password'?'(hidden)':(e.value!==undefined&&e.tagName!=='BUTTON')?String(e.value).slice(0,40):'', e.disabled?'DISABLED':'']);
  });
  return out; }"""
 
@@ -690,8 +690,12 @@ def read_field(page, label) -> str:
 def type_full(field, text, delay=15):
     """Type `text` into a search/filter box and make sure ALL of it is there. Pivot redraws while you type (it searches
     after each key), which can drop the end of the text; then set the whole value at once and check again."""
+    from playwright.sync_api import TimeoutError as PWTimeout
     field.fill("")
-    field.press_sequentially(text, delay=delay)
+    try:
+        field.press_sequentially(text, delay=delay)
+    except PWTimeout:           # a slow page redraw can time out the typing: the fill below sets the whole value
+        pass
     for _ in range(3):
         nap(0.3)
         try:
@@ -765,6 +769,15 @@ def toast(page) -> str:
     try:
         t = page.locator(".v-snackbar:visible")
         return norm(t.last.inner_text()) if t.count() else ""
+    except Exception:
+        return ""
+
+
+def page_error(page) -> str:
+    """Pivot's red error banner ('Production item is required.'). It stays up until closed, so it can be an old one."""
+    try:
+        a = page.locator(".v-alert.text-error:visible")
+        return norm(a.last.inner_text()) if a.count() else ""
     except Exception:
         return ""
 
@@ -958,9 +971,19 @@ def lifecycle(page, run):
                 run.manual(page, f"error_{step}", f"After {step} the page says: '{t}'. Fix it, then continue.")
         nxt = steps[i + 1] if i + 1 < len(steps) else None
         if nxt:
-            seen = until(lambda: page.get_by_role("button", name=re.compile(rf"^\s*{nxt}\s*$", re.I)).first.is_visible(), 25)
+            button = lambda name: page.get_by_role("button", name=re.compile(rf"^\s*{name}\s*$", re.I)).first
+            seen = until(lambda: button(nxt).is_visible(), 25)
+            if not seen and i and button(step).is_visible():
+                # pressed while Pivot was still reloading the saved form ('Production item is required.'). Never Save again:
+                # that could make a second work order.
+                run.log(f"{step} did not go through ({page_error(page) or 'no change on screen'}): pressing it once more")
+                button(step).click()
+                confirm_dialog(page, run, step)
+                seen = until(lambda: button(nxt).is_visible(), 25)
             if not seen:
-                run.manual(page, f"after_{step}", f"After {step}, the '{nxt}' button did not appear. Check the status.")
+                err = page_error(page)
+                run.manual(page, f"after_{step}", f"After {step}, the '{nxt}' button did not appear"
+                           + (f" (Pivot says: '{err}')" if err else "") + ". Check the status.")
         else:
             seen = until(lambda: page.get_by_role("button", name=re.compile(r"OP-\d+")).count() > 0, 25)
             if not seen:
@@ -1096,7 +1119,7 @@ def ask_machine(run, why):
 def setup_with_retry(page, run, op, card, hdr):
     """Start setup using the machine you asked for; if none is asked for (or it is refused in auto mode),
     keep trying machines one after another until Pivot accepts one."""
-    tried, requested = [], op.get("machine")
+    tried, requested, why_not = [], op.get("machine"), ""
     fallback_ok = (not requested) or run.auto
     for attempt in range(1, 40):
         dlg = dialog(page)
@@ -1142,8 +1165,14 @@ def setup_with_retry(page, run, op, card, hdr):
             if requested and not machine_matches(requested, name):
                 run.warnings.append(f"{op['code']} {op['name']}: you asked for {requested} but {name} was used")
                 run.log("WARNING: " + run.warnings[-1])
+            prefs = MACHINE_PREF.get(op["key"], [])
+            if not requested and prefs and not any(kw.lower() in name.lower() for kw in prefs):
+                run.warnings.append(f"{op['code']} {op['name']} is on {name}: Pivot refused every {prefs[0]} "
+                                    f"({why_not or 'no reason shown'}). An unfinished work order may still hold them")
+                run.log("WARNING: " + run.warnings[-1])
             return name
-        run.log(f"machine {name} was not accepted ({seen['msg'] or 'no change on screen'}); trying the next machine")
+        why_not = seen["msg"] or page_error(page) or why_not
+        run.log(f"machine {name} was not accepted ({why_not or 'no change on screen'}); trying the next machine")
     run.manual(page, f"machine_{op['key']}", f"None of the machines worked. Tried: {tried}. "
                f"Pick one yourself and confirm the dialog.")
     return "chosen manually"
@@ -1293,6 +1322,22 @@ def update_bom_cost(page, run):
     until(lambda: page.get_by_role("button", name=re.compile(r"OP-\d+")).count() > 0, 20)
 
 
+def reload_card(page, run, hdr):
+    """Waiting for materials on a frozen page (spinning buttons, internet gone): load the work order again. A failed
+    reload is only logged, the wait goes on and tries again."""
+    from playwright.sync_api import Error as PWError
+    if page.url.rstrip("/").endswith("/new"):        # reloading that address would show a blank form
+        return
+    try:
+        page.reload()
+        until(lambda: hdr.is_visible(), 20)
+        ensure_open(hdr)
+    except PWError as e:
+        if page.is_closed():
+            raise
+        run.log(f"could not reload the work order ({str(e).splitlines()[0]}); still waiting")
+
+
 def run_operation(page, run, op, prev):
     hdr, card = op_card(page, op)
     ensure_open(hdr)
@@ -1316,15 +1361,27 @@ def run_operation(page, run, op, prev):
             set_chained_inputs(page, run, card, prev, op)
         if op.get("inputs"):
             set_actual_inputs(page, run, card, op)
+        from playwright.sync_api import TimeoutError as PWTimeout
         t0 = time.time()
-        waited = False
+        waited = requested = False
         while not start_run().is_visible():
             run.alert("materials", f"{run.docno} {op['code']} {op['name']}: materials not approved/issued yet")
             if req().is_visible():
-                req().click()
-                confirm_dialog(page, run, f"request_{op['key']}", wait=3)
-                run.ok(f"{op['code']}:materials", "requested")
+                # pressed again on every check on purpose: that is what makes Pivot show Start run once they are issued
+                try:
+                    req().click()
+                    confirm_dialog(page, run, f"request_{op['key']}", wait=3)
+                    run.ok(f"{op['code']}:materials", "requested")
+                    requested = True
+                except PWTimeout:
+                    run.log(f"{op['code']}: Request materials did not react")
+                    if requested:                # before the first request a reload would lose the quantities typed in
+                        reload_card(page, run, hdr)
                 if until(lambda: start_run().is_visible(), 3, 0.5):    # approved already: no need to wait
+                    break
+            elif requested:
+                reload_card(page, run, hdr)
+                if start_run().is_visible():
                     break
             waited = True
             if run.auto:
@@ -1573,6 +1630,11 @@ def operations(page, run, plan):
     for op in plan["ops"]:
         hdr, card = op_card(page, op)
         if not until(lambda: hdr.is_visible(), 20):
+            names = [slug(n) for n, _ in page_process_names(page)]
+            if op["action"] == "skip" and names and op["key"] not in names:       # e.g. Pulpito bars: no Syrup Cleaning
+                run.log(f"{op['name']} is not in this work order: nothing to skip")
+                run.results.append((op["code"], op["name"], "NOT IN THIS ORDER", "", "", ""))
+                continue
             run.manual(page, f"nocard_{op['key']}", f"Cannot find the {op['code']} {op['name']} card.")
         ensure_open(hdr)
         st = op_state(hdr)
