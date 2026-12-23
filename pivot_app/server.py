@@ -57,7 +57,7 @@ NOWIN = ({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else 
 
 DEFAULT_SETTINGS = {
     "url": E.DEFAULT_URL, "work_orders_url": E.DEFAULT_WO_URL, "location": E.LOCATION, "channel": "", "slow": 0,
-    "wait_minutes": 60, "poll_seconds": 60, "sync_delay": 5, "default_mode": "ask", "headless": False,
+    "wait_minutes": 1440, "wait_day": True, "poll_seconds": 60, "sync_delay": 5, "default_mode": "ask", "headless": False,
     "update_url": "", "auto_check": True, "sound_alerts": True, "items_url": "https://pivot-erp.com/items",
     "boms_url": "https://pivot-erp.com/production/boms",
     "browser_view": "outside",           # "outside": its own normal window (default); "inside": shown in the Pivot tab
@@ -78,7 +78,12 @@ def load_settings() -> dict:
     f = DATA / "settings.json"
     if f.exists():
         try:
-            s.update(json.loads(f.read_text(encoding="utf-8")))
+            saved = json.loads(f.read_text(encoding="utf-8"))
+            # saved before the wait became a day: 60 was only the old default. wait_day is saved from now on, so a 60
+            # you type yourself stays
+            if "wait_day" not in saved and str(saved.get("wait_minutes")) in ("60", "60.0"):
+                del saved["wait_minutes"]
+            s.update(saved)
         except ValueError:
             pass
     s["profile"] = str(DATA / "pivot_profile")

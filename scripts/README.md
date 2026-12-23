@@ -103,7 +103,7 @@ The browser stays open between commands, so you only log in once and can run one
 - **Ask mode:** it shows the plan and waits for `yes`, shows the header before saving, asks you if a machine is refused,
   and waits for you to press Enter when materials are approved.
 - **Auto mode:** no questions. It starts at once, waits for materials approval by itself (checks every 60 seconds for up
-  to 60 minutes: `--poll-seconds` and `--wait-minutes` change that) and tries other machines if yours is refused (with a
+  to 24 hours: `--poll-seconds` and `--wait-minutes` change that) and tries other machines if yours is refused (with a
   WARNING in the report). Anything that needs a human (an unreadable screen, a machine name that does not exist, a value
   that does not match) **stops the run cleanly** with a report instead of guessing. Start it again later with `resume`.
 

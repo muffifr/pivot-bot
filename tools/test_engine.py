@@ -3,6 +3,7 @@
   python tools/test_engine.py          (needs the bot's own requirements; writes only to a temporary folder)
 """
 import argparse
+import json
 import os
 import sys
 import tempfile
@@ -12,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.chdir(tempfile.mkdtemp())                     # the engine makes runs/ in the current folder
+os.environ["PIVOT_APP_DATA"] = os.getcwd()
 from playwright.sync_api import TimeoutError as PWTimeout, sync_playwright  # noqa: E402
 from pivot_app import engine as E  # noqa: E402
 
@@ -118,6 +120,17 @@ def test_password_not_saved(page):
     run.debug(page, "login")
     txt = next(run.dir.glob("*_controls.txt")).read_text(encoding="utf-8")
     assert "secret1" not in txt and "shown" in txt
+
+
+def test_wait_a_day_for_materials(page):
+    from pivot_app import server as S
+    f = S.DATA / "settings.json"
+    f.write_text(json.dumps({"wait_minutes": 60, "poll_seconds": 30}))          # saved by an older version
+    assert S.load_settings()["wait_minutes"] == 1440 and S.load_settings()["poll_seconds"] == 30
+    f.write_text(json.dumps({"wait_minutes": 90}))
+    assert S.load_settings()["wait_minutes"] == 90
+    S.save_settings({"wait_minutes": 60})                                       # typed by you: kept
+    assert S.load_settings()["wait_minutes"] == 60
 
 
 if __name__ == "__main__":

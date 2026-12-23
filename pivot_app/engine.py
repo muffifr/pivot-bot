@@ -1385,7 +1385,7 @@ def run_operation(page, run, op, prev):
                     break
             waited = True
             if run.auto:
-                limit = float(getattr(run.args, "wait_minutes", 60)) * 60
+                limit = float(getattr(run.args, "wait_minutes", 1440)) * 60
                 every = float(getattr(run.args, "poll_seconds", 60))
                 if time.time() - t0 > limit:
                     run.stopped = (f"materials for {op['code']} {op['name']} not approved after "
