@@ -163,7 +163,7 @@ def main():
     ap.add_argument("--probe", action="store_true", help="dump the controls on the current screen to a file")
     ap.add_argument("--yes", action="store_true", help="skip the 'are you sure' questions")
     ap.add_argument("--auto", action="store_true", help="unattended: no questions, waits for materials, stops cleanly if it needs you")
-    ap.add_argument("--wait-minutes", type=float, default=60, help="auto mode: how long to wait for materials approval")
+    ap.add_argument("--wait-minutes", type=float, default=1440, help="auto mode: how long to wait for materials approval")
     ap.add_argument("--poll-seconds", type=float, default=60, help="auto mode: how often to re-check materials")
     ap.add_argument("--url", default=DEFAULT_URL)
     ap.add_argument("--profile", default="pivot_profile", help="browser profile folder (keeps your login)")

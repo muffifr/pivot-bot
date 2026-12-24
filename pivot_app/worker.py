@@ -100,7 +100,7 @@ def make_args(settings: dict):
     return argparse.Namespace(
         profile=s.get("profile") or "pivot_profile", headless=bool(s.get("headless")),
         slow=int(s.get("slow") or 0), channel=(s.get("channel") or None), url=s.get("url") or E.DEFAULT_URL,
-        wait_minutes=float(s.get("wait_minutes") or 60), poll_seconds=float(s.get("poll_seconds") or 60),
+        wait_minutes=float(s.get("wait_minutes") or 1440), poll_seconds=float(s.get("poll_seconds") or 60),
         yes=False, location=s.get("location") or E.LOCATION,
         work_orders_url=s.get("work_orders_url") or E.DEFAULT_WO_URL,
         sync_delay=float(s.get("sync_delay") if s.get("sync_delay") not in (None, "") else 5),
