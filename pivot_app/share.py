@@ -21,6 +21,7 @@ PARTS = {
     "items":      ("Item templates (e.g. Frupia)", True, ["item_templates.json"], ""),
     "recent":     ("Remembered values (flavours, BOM codes...)", True, ["recent.json"], ""),
     "notes":      ("Notes", False, ["notes.txt"], ""),
+    "forms":      ("WhatsApp forms and their status", False, ["forms", "forms_status.json"], ""),
     "calendar":   ("Calendar data (work orders read from Pivot)", False, ["workorders.json"], ""),
     "alerts":     ("Your phone alert channel", False, [], "their alerts would go to YOUR phone"),
     "runs":       ("Run history and debug files", False, ["runs"], "can be big"),

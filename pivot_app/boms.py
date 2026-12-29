@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import engine as E
 
-DEFAULT_BOMS_URL = "https://pivot-erp.com/production/boms"
+DEFAULT_BOMS_URL = "https://mcfoods.pivot-erp.com/production/boms"
 GENERIC = {"leather", "bites", "bite", "bar", "copy", "ka", "drum", "filling", "tray", "gm", "kg", "pulpito", "frupia"}
 MIX_RE = re.compile(r"mix", re.I)
 

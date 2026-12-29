@@ -32,12 +32,19 @@ from . import procconfig as PC
 from pathlib import Path
 
 VERSION = "pivot-entry v1.6"
-DEFAULT_URL = "https://pivot-erp.com"
-DEFAULT_WO_URL = "https://pivot-erp.com/production/workorder"
+DEFAULT_URL = "https://mcfoods.pivot-erp.com"
+DEFAULT_WO_URL = DEFAULT_URL + "/production/workorder"
 LOCATION = "MC Foods Factory"
 
 # The process list and the rules are configurable (Processes / Rules tabs): see apply_config() below.
 slug = PC.slug
+
+
+def new_address(url: str) -> str:
+    """Pivot's old address (pivot-erp.com is only its public website since Dec 2026) -> the new one. Others stay."""
+    return re.sub(r"^https?://(www\.)?pivot-erp\.com(?=/|$)", DEFAULT_URL, url or "", flags=re.I)
+
+
 PROCESSES: list = []          # [{key, name, optional, machine}] in sequence
 KEYS: list = []
 OPTIONAL_KEYS: list = []
@@ -991,6 +998,8 @@ def lifecycle(page, run):
         m = re.search(r"WO-\d{4}-\d+", page.inner_text("body") + " " + read_field(page, "Document number"))
         if m:
             run.docno = m.group(0)
+            if getattr(run.io, "docno", None):       # forms: remembered at once, even if the run is killed later
+                run.io.docno(run.docno)
         run.ok(f"lifecycle:{step}", f"(status now: {read_field(page, 'Status')})")
 
 
@@ -1743,6 +1752,10 @@ def operations(page, run, plan):
         if st == "skipped":
             run.results.append((op["code"], op["name"], "ALREADY SKIPPED", "", "", ""))
             continue
+        if op["action"] == "nodata" and plan.get("stop_no_number"):      # forms: normal, e.g. not cut yet
+            run.stopped = f"waiting for the {op['name']} number"
+            run.log("STOP: " + run.stopped)
+            return
         if op["action"] == "nodata":                  # no number for this step: ask for it (any step, any mode)
             a = ask_missing(run, op)
             if a == "q":

@@ -55,7 +55,7 @@ function svg(name) {
 /* ---------- sidebar groups (tabs not listed here, e.g. from plugins, go under "More") ---------- */
 const SIDE_GROUPS = [
   { title: '', ids: ['home', 'pivot', 'run', 'history'] },
-  { title: 'Work orders', ids: ['new', 'calendar', 'templates'] },
+  { title: 'Work orders', ids: ['new', 'forms', 'calendar', 'templates'] },
   { title: 'Make in Pivot', ids: ['items', 'boms', 'packing'] },
   { title: 'More', ids: [] },
   { title: 'Setup', ids: ['processes', 'rules', 'settings', 'updates'], fold: true },
@@ -319,7 +319,7 @@ App.tidyHints = root => {                     // long help text: first sentence 
 };
 
 /* ---------- run bar: what is going on, on every tab ---------- */
-const JOB_NAMES = { new: 'New work order', resume: 'Resuming a work order', items: 'Creating items', bom: 'Making a BOM', pack: 'Packing', undo: 'Deleting items (undo)', rename: 'Renaming items' };
+const JOB_NAMES = { new: 'New work order', resume: 'Resuming a work order', items: 'Creating items', bom: 'Making a BOM', pack: 'Packing', form: 'WhatsApp form', undo: 'Deleting items (undo)', rename: 'Renaming items' };
 App.job = { mode: '', last: '', sync: '' };
 App.on('job', ev => { if (ev.state === 'running') App.job = { mode: ev.mode || 'new', last: '', sync: App.job.sync }; drawRunbar(); });
 App.on('log', ev => { const l = (ev.line || '').replace(/^\[[\d:]+\]\s*/, '').trim(); if (l && App.state.job === 'running') { App.job.last = l; drawRunbar(); } });

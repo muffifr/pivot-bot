@@ -34,6 +34,7 @@ from urllib.parse import parse_qs, urlparse
 from . import __version__
 from . import calendar_store as calstore
 from . import engine as E
+from . import forms as F
 from . import procconfig as PC
 from . import installed as INST
 from . import updater as U
@@ -58,8 +59,8 @@ NOWIN = ({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else 
 DEFAULT_SETTINGS = {
     "url": E.DEFAULT_URL, "work_orders_url": E.DEFAULT_WO_URL, "location": E.LOCATION, "channel": "", "slow": 0,
     "wait_minutes": 1440, "wait_day": True, "poll_seconds": 60, "sync_delay": 5, "default_mode": "ask", "headless": False,
-    "update_url": "", "auto_check": True, "sound_alerts": True, "items_url": "https://pivot-erp.com/items",
-    "boms_url": "https://pivot-erp.com/production/boms",
+    "update_url": "", "auto_check": True, "sound_alerts": True, "items_url": "https://mcfoods.pivot-erp.com/items",
+    "boms_url": "https://mcfoods.pivot-erp.com/production/boms",
     "browser_view": "outside",           # "outside": its own normal window (default); "inside": shown in the Pivot tab
     # phone alerts (ntfy push app)
     "al_on": False, "al_server": "https://ntfy.sh", "al_topic": "", "al_needs": True, "al_materials": True,
@@ -68,6 +69,7 @@ DEFAULT_SETTINGS = {
     # calendar: sync by itself every N minutes while the bot is idle (0 = off); warn when a work order stays on the
     # same step for more than N days (0 = off)
     "cal_auto_min": 30, "stuck_days": 3, "idle_close_min": 0,
+    "forms_auto": True,                  # start approved WhatsApp forms by itself (Forms tab)
 }
 
 
@@ -86,6 +88,8 @@ def load_settings() -> dict:
             s.update(saved)
         except ValueError:
             pass
+    for k in ("url", "work_orders_url", "items_url", "boms_url"):
+        s[k] = E.new_address(s[k])
     s["profile"] = str(DATA / "pivot_profile")
     return s
 
@@ -210,6 +214,7 @@ class Core:
                 dates = sorted(r["date"] for r in rows if r.get("date"))
                 self.pruned = STORE.prune_missing([r.get("doc", "") for r in rows],
                                                       dates[0] if dates else None)   # newer than the list's oldest
+            self.forms_news(ev)
             return self.publish({"type": "calendar", "state": "updated"})
         try:
             self.phone_alerts(ev)
@@ -223,6 +228,7 @@ class Core:
         if t == "sync_details":
             STORE.set_details(ev.get("doc", ""), ev.get("details", {}))
             return self.publish({"type": "calendar", "state": "updated"})
+        self.forms_news(ev)
         if t == "sync":
             self.state["sync"] = {"state": ev.get("state"), "text": ev.get("text", "")}
         if t == "worker":
@@ -240,7 +246,8 @@ class Core:
                 if ev.get("run_dir"):
                     self.last_run_dir = ev["run_dir"]
                 stp = str(ev.get("stopped") or "")
-                if ev.get("state") == "finished" and stp and not re.match(r"(finished|stopped by you)", stp, re.I):
+                if ev.get("state") == "finished" and stp and not re.match(r"(finished|stopped by you)", stp, re.I) \
+                        and not (ev.get("mode") == "form" and F.normal_stop(stp)):
                     threading.Thread(target=lambda d=ev.get("run_dir"): self.publish(copy_debug(d)), daemon=True).start()
         elif t == "mode":
             self.state["auto"] = bool(ev.get("auto"))
@@ -253,6 +260,23 @@ class Core:
             self.buffer.append(ev)
             for q in list(self.subs):
                 q.put(ev)
+
+    def forms_news(self, ev):
+        """Keep the forms' status file right. Never raises: this runs in the thread that listens to the bot."""
+        t = ev.get("type")
+        try:
+            if t == "form" and "done" in ev:
+                FORMS.finish(ev["batch"], ev["done"])
+            elif t == "form":
+                FORMS.event(ev["batch"], ev.get("status", ""), ev.get("step", ""), ev.get("wo", ""))
+            elif t == "job" and ev.get("state") in ("finished", "error"):
+                FORMS.settle(only_begun=ev.get("mode") != "form")
+            elif t == "worker" and not ev.get("ready"):
+                FORMS.settle()
+            elif t == "sync_rows":
+                FORMS.refresh()
+        except Exception as e:
+            print(f"forms: {type(e).__name__}: {e}", flush=True)
 
     def phone_alerts(self, ev):
         """Phone alerts (ntfy) for the events switched on in Settings."""
@@ -303,7 +327,7 @@ class Core:
             stp = str(ev.get("stopped") or ev.get("text") or "")
             if ev.get("state") == "finished" and re.match(r"finished", stp, re.I) or (ev.get("state") == "finished" and not stp):
                 P.notify(s, "done", stp[:300] + (f" ({ev['docno']})" if str(ev.get("docno", "")).startswith("WO-") else ""), log=log)
-            elif not re.match(r"stopped by you", stp, re.I):
+            elif not re.match(r"stopped by you", stp, re.I) and not (ev.get("mode") == "form" and F.normal_stop(stp)):
                 P.notify(s, "error", stp[:600], log=log)
 
     def close_pending(self):
@@ -408,6 +432,7 @@ def apply_saved_config():
 
 apply_saved_config()
 STORE = calstore.Store(DATA / "workorders.json")
+FORMS = F.Forms(DATA, lambda: dict(STORE.data["items"]))
 CORE = Core()
 
 
@@ -1222,6 +1247,79 @@ def api_packing_preset_seen(q, body):
     return {"ok": True}
 
 
+# ----------------------------------------------------------------------------- WhatsApp forms
+
+@route("GET", "/api/forms")
+def api_forms(q, body):
+    return {"ok": True, "forms": [dict(e, key=k) for k, e in FORMS.refresh().items()], "folder": str(FORMS.dir),
+            "auto": bool(load_settings().get("forms_auto"))}
+
+
+def start_form(batch, auto) -> str:
+    """Make or go on with this form's work order. -> why it could not start, or ''."""
+    if CORE.state["job"] == "running":
+        return "a job is already running"
+    if not CORE.alive() or not CORE.state["browser"]:
+        return "Open the Pivot browser first."
+    s = load_settings()
+    if auto and s.get("forms_auto"):                 # it comes back to this one, so do not keep the others waiting
+        s["wait_minutes"] = F.WAIT_MINUTES
+    try:
+        j = FORMS.begin(batch)
+    except E.DataError as e:
+        return str(e)
+    try:
+        CORE.send({"cmd": "form", "batch": batch, "wo": j["wo"], "data": j["data"], "auto": auto, "settings": s,
+                   "config": current_config()})
+    except Exception as e:
+        FORMS.settle()
+        return str(e)
+    return ""
+
+
+@route("POST", "/api/forms/run")
+def api_forms_run(q, body):
+    why = start_form(str(body.get("batch") or ""), bool(body.get("auto")))
+    return {"ok": not why, "error": why}
+
+
+@route("POST", "/api/forms/link")
+def api_forms_link(q, body):
+    """You looked in Pivot: the batch's work order number, or '' when there is none."""
+    try:
+        FORMS.link(str(body.get("batch") or ""), body.get("wo"))
+    except E.DataError as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True}
+
+
+def forms_loop():
+    """Start approved forms by itself while the bot is idle (switch on the Forms tab), opening the Pivot browser if needed."""
+    opened = 0
+    while True:
+        time.sleep(10)
+        try:
+            st = CORE.state
+            if not load_settings().get("forms_auto") or st["job"] == "running" or st.get("pending_ask") \
+                    or (st.get("sync") or {}).get("state") == "running":
+                continue
+            batch = FORMS.next_ready(min_age=3)      # not a file that is still being written
+            if not batch:
+                continue
+            if not CORE.alive() or not st["browser"]:
+                if time.time() - opened > 300:
+                    opened = time.time()
+                    CORE.publish({"type": "log", "line": f"Forms: {batch} is approved, opening the Pivot browser"})
+                    api_open_browser({}, {})
+                continue
+            CORE.publish({"type": "log", "line": f"Forms: starting batch {batch}"})
+            why = start_form(batch, True)
+            if why:
+                CORE.publish({"type": "log", "line": f"Forms: {batch} not started: {why}"})
+        except Exception as e:
+            print(f"forms: {type(e).__name__}: {e}", flush=True)
+
+
 @route("POST", "/api/answer")
 def api_answer(q, body):
     CORE.send({"cmd": "answer", "id": body["id"], "value": body.get("value", "")})
@@ -1569,7 +1667,7 @@ def api_cal_open(q, body):
     _need_browser()
     doc = str(body.get("doc") or "").strip()
     it = STORE.data["items"].get(doc, {})
-    CORE.send({"cmd": "open_wo", "doc": doc, "href": it.get("href", ""), "settings": load_settings()})
+    CORE.send({"cmd": "open_wo", "doc": doc, "href": E.new_address(it.get("href", "")), "settings": load_settings()})
     return {"ok": True, "window": load_settings().get("browser_view", "outside")}
 
 
@@ -1906,6 +2004,8 @@ def main(argv=None):
         open_app_window(f"http://127.0.0.1:{running}/")          # already running: just open another window
         return
     load_plugins()
+    FORMS.settle()                                     # a form's run that was going on when the app was closed
+    threading.Thread(target=forms_loop, daemon=True).start()
     srv = None
     for port in range(args.port, args.port + 20):
         try:
