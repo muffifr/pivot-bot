@@ -51,7 +51,7 @@ If **Planned quantity** is blank the bot scales the BOM's own quantity by the dr
 ## Calendar
 The **Calendar** tab shows a month view of your work orders, read from Pivot's **Work Orders** list.
 - **Sync from Pivot** (needs the Pivot browser open) goes straight to the Work Orders page (address in Settings, default
-  `https://pivot-erp.com/production/workorder`) and reads the whole list in a separate browser tab, so the page you are
+  `https://mcfoods.pivot-erp.com/production/workorder`) and reads the whole list in a separate browser tab, so the page you are
   working on is not disturbed. It only reads; nothing is changed in Pivot.
 - A date is **green** when every work order on it is complete, **amber** when at least one is not, and plain when there is
   none. Void/cancelled work orders are ignored. The number of work orders is shown in the date.
@@ -164,6 +164,22 @@ Makes items on Pivot's Items page (`/items`, set in Settings) with **Add item**,
 6. **Steps to run now**: "Only inner packaging" leaves Box packaging Pending. When the outer packing is done, open that
    work order in the Pivot browser and press **Finish open work order**: it runs the steps not done yet with the Planned
    qty as output (you confirm the number).
+
+## WhatsApp forms (Forms tab)
+Claude reads the production forms sent on WhatsApp and asks you. After your yes it writes one text file per batch in
+`pivot_data/forms/`; the bot makes that work order, runs it up to the first step without a number (normally Cutting) and
+goes on when the numbers are added. Same lines as the New work order text import, plus:
+- `Approved: 29/12/2026 16:00`: when you said yes. The bot starts a form by itself only with this line, once per value; a
+  new yes needs a new time. Without it the form is only listed (you can still press Start).
+- `Cutting complete: yes`: without it the Cutting and Air drying numbers are not used.
+- `Work order: WO-2026-120008`: the batch is already made, go on with that order.
+- `Hold: reason`: listed, never started.
+
+One form runs at a time. If the store has not issued the materials after 20 minutes the bot goes on with the next form
+and looks again every 10 minutes. A batch that has a work order never gets a second one; when a run was cut off around
+Save the form shows **check in Pivot** and waits until you type the order number or say there is none. Before it goes on
+with an order the bot checks that its Remarks have the same batch number. `pivot_data/forms_status.json` has the status
+and step of every batch, without quantities. The switch on the tab turns starting by itself off.
 
 ## The Pivot browser (own window, or inside the app)
 By default **Open Pivot browser** opens a normal, maximized browser window, like any program.

@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 import queue
+import re
 import sys
 import subprocess
 import threading
@@ -104,8 +105,8 @@ def make_args(settings: dict):
         yes=False, location=s.get("location") or E.LOCATION,
         work_orders_url=s.get("work_orders_url") or E.DEFAULT_WO_URL,
         sync_delay=float(s.get("sync_delay") if s.get("sync_delay") not in (None, "") else 5),
-        items_url=s.get("items_url") or "https://pivot-erp.com/items",
-        boms_url=s.get("boms_url") or "https://pivot-erp.com/production/boms",
+        items_url=s.get("items_url") or "https://mcfoods.pivot-erp.com/items",
+        boms_url=s.get("boms_url") or "https://mcfoods.pivot-erp.com/production/boms",
         debug_port=int(s.get("_debug_port") or 0), app_origin=s.get("_app_origin") or "",
         embedded=(s.get("browser_view") or "outside") == "inside")
 
@@ -358,11 +359,49 @@ def run_job(msg):
             st = _re.sub(r"^\s*Status\s*", "", E.read_field(E.live_page(STATE["ctx"]), "Status"), flags=_re.I).strip()
             send(type="sync_rows", source="bot", rows=[{"doc": run.docno, "date": plan["date"].isoformat(), "item": plan["item"],
                                                          "status": st, "bom": plan["bom"] or "",
+                                                         "batch": plan["batch"] if msg.get("mode") != "resume" else "",
                                                          "qty": E.fmt(plan["qty"]) if plan["qty"] else ""}])
     except Exception:
         pass
     send(type="job", state="finished", run_dir=str(run.dir), stopped=run.stopped, docno=run.docno,
          warnings=run.warnings, results=run.results)
+
+
+@command("form")
+def form(msg):
+    """Forms tab: make or go on with the work order of one WhatsApp form (see forms.py)."""
+    from . import forms as F
+    batch, auto = msg["batch"], bool(msg.get("auto"))
+    if not browser_alive():
+        send(type="job", state="error", mode="form", text="The Pivot browser is not open. Click 'Open Pivot browser' first.")
+        return
+    args = make_args(msg.get("settings"))
+    E.LIVE["auto"] = auto
+    E.STOP.clear()
+    try:
+        E.apply_config(msg.get("config"))
+        plan = E.build_plan(msg["data"])
+        send(type="job", state="running", mode="form", auto=auto)
+        report = lambda **k: send(type="form", batch=batch, **k)
+        report(status="running")
+        E.show_plan(plan)
+        page = E.live_page(STATE["ctx"])
+        run = F.run_form(page, args, plan, msg.get("wo") or "", auto, F.FormIO(JsonIO(), report))
+        try:
+            st = re.sub(r"^\s*Status\s*", "", E.read_field(page, "Status"), flags=re.I).strip()
+            if run.docno.startswith("WO-") and run.results:
+                send(type="sync_rows", source="bot", rows=[{"doc": run.docno, "date": plan["date"].isoformat(),
+                                                            "item": plan["item"], "status": st, "bom": plan["bom"] or "",
+                                                            "batch": batch}])
+        except Exception:
+            pass
+        send(type="form", batch=batch, done=dict(docno=run.docno, stopped=run.stopped, last_ok=run.last_ok,
+                                                 step=F.next_step(run, plan)))
+        send(type="job", state="finished", mode="form", run_dir=str(run.dir), stopped=run.stopped, docno=run.docno,
+             warnings=run.warnings, results=run.results)
+    except Exception as e:                           # mode: tells the app that this form's run is over
+        traceback.print_exc()
+        send(type="job", state="error", mode="form", text=f"{type(e).__name__}: {str(e)[:300]}")
 
 
 def _sync_log(text):

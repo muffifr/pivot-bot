@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import engine as E
 
-DEFAULT_ITEMS_URL = "https://pivot-erp.com/items"
+DEFAULT_ITEMS_URL = "https://mcfoods.pivot-erp.com/items"
 
 DEFAULT_TEMPLATES = [{
     "name": "Frupia",

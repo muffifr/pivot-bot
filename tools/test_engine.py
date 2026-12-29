@@ -204,6 +204,18 @@ def test_wait_a_day_for_materials(page):
     assert S.load_settings()["wait_minutes"] == 60
 
 
+def test_new_pivot_address(page):
+    """Pivot moved to mcfoods.pivot-erp.com: addresses saved by older versions follow, others stay."""
+    from pivot_app import server as S
+    f = S.DATA / "settings.json"
+    f.write_text(json.dumps({"url": "https://pivot-erp.com", "items_url": "http://www.pivot-erp.com/items", "boms_url": "http://127.0.0.1/boms"}))
+    s = S.load_settings()
+    assert (s["url"], s["items_url"], s["boms_url"], s["work_orders_url"]) == (
+        "https://mcfoods.pivot-erp.com", "https://mcfoods.pivot-erp.com/items", "http://127.0.0.1/boms",
+        "https://mcfoods.pivot-erp.com/production/workorder")
+    f.unlink()
+
+
 if __name__ == "__main__":
     failed = 0
     with sync_playwright() as p:
