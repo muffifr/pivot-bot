@@ -181,6 +181,10 @@ Save the form shows **check in Pivot** and waits until you type the order number
 with an order the bot checks that its Remarks have the same batch number. `pivot_data/forms_status.json` has the status
 and step of every batch, without quantities. The switch on the tab turns starting by itself off.
 
+`pivot_data/materials_waiting.json` lists every requisition the bot is waiting for, in the words of the phone alert
+(order, step, requisition, batch, date; no quantities), and when it was approved. Claude sends each new one once to the
+store's WhatsApp chat.
+
 ## The Pivot browser (own window, or inside the app)
 By default **Open Pivot browser** opens a normal, maximized browser window, like any program.
 Experimental: **Pivot** tab → **Try showing it here** reopens it inside the app's Pivot tab (a live picture; your clicks,

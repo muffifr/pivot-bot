@@ -1429,6 +1429,27 @@ def reload_card(page, run, hdr):
         run.log(f"could not reload the work order ({str(e).splitlines()[0]}); still waiting")
 
 
+def find_requisition(text) -> str:
+    m = re.findall(r"MR-\d{4}-\d+", text or "")
+    return m[-1] if m else ""
+
+
+def materials_details(page, mr) -> str:
+    """' (MR-2026-120021, batch 7860671M, dated 22/12/2026)': what the store needs to find it. Whatever is known."""
+    def value(label):
+        try:
+            return norm(page.get_by_label(label, exact=True).first.input_value(timeout=1000))
+        except Exception:
+            return ""
+    batch, date = value("Remarks"), value("Document date")
+    try:
+        date = parse_date(date).strftime("%d/%m/%Y")
+    except DataError:
+        date = ""
+    known = [x for x in (mr, batch and f"batch {batch}", date and f"dated {date}") if x]
+    return f" ({', '.join(known)})" if known else ""
+
+
 def run_operation(page, run, op, prev):
     hdr, card = op_card(page, op)
     ensure_open(hdr)
@@ -1455,14 +1476,15 @@ def run_operation(page, run, op, prev):
         from playwright.sync_api import TimeoutError as PWTimeout
         t0 = time.time()
         waited = requested = False
+        mr = ""
         while not start_run().is_visible():
-            run.alert("materials", f"{run.docno} {op['code']} {op['name']}: materials not approved/issued yet")
             if req().is_visible():
                 # pressed again on every check on purpose: that is what makes Pivot show Start run once they are issued
                 try:
                     req().click()
                     confirm_dialog(page, run, f"request_{op['key']}", wait=3)
                     run.ok(f"{op['code']}:materials", "requested")
+                    mr = find_requisition(toast(page)) or mr
                     requested = True
                 except PWTimeout:
                     run.log(f"{op['code']}: Request materials did not react")
@@ -1474,6 +1496,9 @@ def run_operation(page, run, op, prev):
                 reload_card(page, run, hdr)
                 if start_run().is_visible():
                     break
+            mr = find_requisition(card.inner_text()) or mr
+            run.alert("materials", f"{run.docno} {op['code']} {op['name']}: materials not approved/issued yet"
+                      + materials_details(page, mr))
             waited = True
             if run.auto:
                 limit = float(getattr(run.args, "wait_minutes", 1440)) * 60
