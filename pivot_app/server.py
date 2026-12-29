@@ -282,6 +282,8 @@ class Core:
         """Phone alerts (ntfy) for the events switched on in Settings."""
         from . import phone_alerts as P
         t = ev.get("type")
+        if t == "alert":
+            note_materials(ev.get("kind"), str(ev.get("text") or ""))
         if t == "log" and ev.get("line"):
             self.last_line = str(ev["line"])[:200]
         if t == "alert" and ev.get("kind") == "materials":
@@ -1245,6 +1247,33 @@ def api_packing_preset_seen(q, body):
         seen.append(body["id"])
         f.write_text(json.dumps(seen), encoding="utf-8")
     return {"ok": True}
+
+
+# ----------------------------------------------------------------------------- orders waiting for materials
+
+def note_materials(kind, text):
+    """pivot_data/materials_waiting.json: one entry per requisition, with the words of the phone alert. Claude sends each
+    new one once to the store's WhatsApp chat; the bot itself has no WhatsApp."""
+    m = re.search(r"(WO-\d{4}-\d+) OP-\d+ (.+?): materials.*", text, re.S)
+    if kind not in ("materials", "materials_ok") or not m:
+        return
+    f, now = DATA / "materials_waiting.json", time.strftime("%Y-%m-%d %H:%M")
+    try:
+        rec = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        rec = {}
+    if kind == "materials":
+        key = f"{m.group(1)} {E.find_requisition(text) or m.group(2)}"
+        if key in rec and not rec[key]["approved"]:
+            return
+        rec[key] = {"wo": m.group(1), "step": m.group(2), "text": m.group(0), "since": now, "approved": ""}
+    else:
+        for e in rec.values():
+            if (e["wo"], e["step"]) == (m.group(1), m.group(2)) and not e["approved"]:
+                e["approved"] = now
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(rec, indent=1, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, f)
 
 
 # ----------------------------------------------------------------------------- WhatsApp forms

@@ -90,6 +90,40 @@ def test_frozen_while_waiting(page):
     assert len(loads) == 2
 
 
+def test_materials_alert_says_what_to_approve(page):
+    """The phone and the store's WhatsApp get the same words: order, step, requisition, batch and date."""
+    alerts = []
+
+    class Alerts(IO):
+        def alert(self, kind, text=""):
+            alerts.append((kind, text))
+    serve(page, '<div class=v-input><label for=r>Remarks</label><input id=r value=7860671M></div>'
+                '<div class=v-input><label for=d>Document date</label><input id=d value=2026-12-22></div>'
+          + card("MIXING", "In setup", '<button onclick="q.textContent=`MR-2026-120021`">Request materials</button><i id=q></i>'))
+    run = E.Run(argparse.Namespace(wait_minutes=0.01, poll_seconds=0.2), auto=True, io=Alerts())
+    run.docno = "WO-2026-120009"
+    try:
+        E.run_operation(page, run, op("mixing", "Mixing"), None)
+    except E.Quit:
+        pass
+    assert set(alerts) == {("materials", "WO-2026-120009 OP-00 Mixing: materials not approved/issued yet "
+                                         "(MR-2026-120021, batch 7860671M, dated 22/12/2026)")}, alerts
+
+
+def test_materials_waiting_file(page):
+    from pivot_app import server as S
+    f = S.DATA / "materials_waiting.json"
+    text = "WO-2026-120009 OP-00 Decanting: materials not approved/issued yet (MR-2026-120021, batch 7860671M, dated 22/12/2026)"
+    S.CORE.publish({"type": "alert", "kind": "materials", "text": text})
+    first = json.loads(f.read_text(encoding="utf-8"))
+    S.CORE.publish({"type": "alert", "kind": "materials", "text": "row 1/3: " + text})      # the alert repeats: still one entry
+    assert json.loads(f.read_text(encoding="utf-8")) == first and len(first) == 1
+    e = first["WO-2026-120009 MR-2026-120021"]
+    assert (e["text"], e["step"], e["approved"]) == (text, "Decanting", "") and e["since"]
+    S.CORE.publish({"type": "alert", "kind": "materials_ok", "text": "WO-2026-120009 OP-00 Decanting: materials approved after 5 min"})
+    assert json.loads(f.read_text(encoding="utf-8"))["WO-2026-120009 MR-2026-120021"]["approved"]
+
+
 def test_skip_step_the_order_lacks(page):
     serve(page, card("SHEET CLING", "Completed"))
     run = new_run()
